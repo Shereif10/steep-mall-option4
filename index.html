@@ -299,7 +299,8 @@ const stage = $('#stage'), filmEl = $('#film');
 stage.style.backgroundImage = `url(v/${portrait ? 'poster-m810' : 'poster-1920'}.webp)`;
 const KIND = portrait ? 'm' : 'd';
 const BYTES = {d: 45084219, m: 21960509};
-const FILM = {url: `v/film-${KIND}.mp4`, idx: `v/film-${KIND}.json`};
+const VER = 10;                          /* bump when the film files change, so no browser mixes an old file with a new index */
+const FILM = {url: `v/film-${KIND}.mp4?v=${VER}`, idx: `v/film-${KIND}.json?v=${VER}`};
 const canvas = document.createElement('canvas');
 filmEl.appendChild(canvas);
 const ctx = canvas.getContext('2d', {alpha: false});
