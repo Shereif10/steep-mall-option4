@@ -419,6 +419,8 @@ async function loadFilm() {
   } else toVideo();
 }
 
+if (/[?&]dbg/.test(location.search)) setInterval(() => { document.title = `${mode} frames:${cache.size} groups:${held.size} f:${wantF}`; }, 400);
+
 /* ---------- preloader: the film, the fonts and the poster, then the page opens ---------- */
 const pre = $('#pre'), pNum = $('#pnum'), pBar = $('#pbar');
 const root = document.documentElement;
