@@ -94,11 +94,16 @@ header .hot{display:inline-flex;align-items:center;gap:10px;min-height:44px;padd
 header .hot:hover{background:var(--cream);color:var(--ink)}
 #bar{position:fixed;left:0;top:0;height:2px;width:100%;z-index:21;background:var(--rust);transform-origin:left;transform:scaleX(0)}
 
-/* loading */
-#load{position:fixed;left:var(--pad);bottom:26px;z-index:22;display:flex;align-items:center;gap:14px;color:var(--cream);transition:opacity .6s}
-#load .tr{width:120px;height:1px;background:rgba(237,231,209,.3);overflow:hidden}
-#load .tr i{display:block;height:100%;background:var(--cream);transform-origin:left;transform:scaleX(0);transition:transform .2s linear}
-#load.done{opacity:0;pointer-events:none}
+/* preloader: the page opens only when the whole film is in */
+html.lock,html.lock body{overflow:hidden}
+#pre{position:fixed;inset:0;z-index:100;background:var(--deep);color:var(--cream);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(26px,4vh,44px);transition:opacity .9s cubic-bezier(.6,0,.2,1),visibility 0s .9s}
+#pre img{width:clamp(170px,17vw,250px);height:auto;display:block}
+#pre .pn{font:300 clamp(64px,9vw,128px)/1 Archivo,system-ui,sans-serif;letter-spacing:-.01em;font-variant-numeric:tabular-nums;display:flex;align-items:flex-start;min-width:3.2ch;justify-content:center}
+#pre .pn small{font-size:.32em;margin:.22em 0 0 .12em;font-weight:400}
+#pre .pl{width:clamp(180px,22vw,300px);height:1px;background:rgba(237,231,209,.28);overflow:hidden}
+#pre .pl i{display:block;height:100%;background:var(--cream);transform-origin:left;transform:scaleX(0)}
+#pre.out{opacity:0;visibility:hidden;pointer-events:none}
+#pre.out img,#pre.out .pn,#pre.out .pl{transform:translateY(-14px);transition:transform .9s cubic-bezier(.6,0,.2,1)}
 
 /* scroll track and the sections after the film */
 main{position:relative;z-index:3}
@@ -152,12 +157,16 @@ footer p{margin:0;color:rgba(237,231,209,.7);font-size:14px}
   .sp .t{display:none}
   .ct{grid-template-columns:minmax(0,1fr);align-items:start}
   .two{grid-template-columns:minmax(0,1fr)}
-  #load{bottom:18px}
 }
 @media (prefers-reduced-motion:reduce){.cue i{animation:none}}
 </style>
 </head>
 <body>
+<div id="pre" role="progressbar" aria-label="Loading the page" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+  <img src="img/logoA-cream.png" alt="Steep, by CIVILIA Developments" width="1200" height="400">
+  <div class="pn" aria-hidden="true"><span id="pnum">0</span><small>%</small></div>
+  <span class="pl" aria-hidden="true"><i id="pbar"></i></span>
+</div>
 <a class="skip" href="#contact">Skip to contact</a>
 <div id="bar" aria-hidden="true"></div>
 <header>
@@ -175,8 +184,6 @@ footer p{margin:0;color:rgba(237,231,209,.7);font-size:14px}
 <div id="night" aria-hidden="true"></div>
 
 <div id="over"></div>
-
-<div id="load" class="mono" role="status" aria-live="polite"><span class="tr"><i></i></span><span id="loadt">Loading the film</span></div>
 
 <main id="top">
   <div id="track"><a id="to-site"></a><a id="to-inside"></a><a id="to-spaces"></a></div>
@@ -290,15 +297,16 @@ addEventListener('load', measure);
 const portrait = innerWidth / innerHeight < .85;
 const stage = $('#stage'), filmEl = $('#film');
 stage.style.backgroundImage = `url(v/${portrait ? 'poster-m810' : 'poster-1920'}.webp)`;
-const saveData = !!(navigator.connection && navigator.connection.saveData);
 
 /* sources: frames [s, e] inclusive; neighbouring segments share their edge frame.
-   Full 1080p in 8 short parts (desktop) or 4 portrait parts (phone), so the part you are looking at arrives fast. */
+   Full 1080p in 8 parts (desktop) or 4 portrait parts (phone). All of them load before the page opens. */
 const cut = n => Array.from({length: n + 1}, (_, k) => Math.round(k * (FRAMES - 1) / n));
-const parts = (n, name) => { const c = cut(n); return Array.from({length: n}, (_, k) => ({url: `v/${name}-${k + 1}.mp4`, s: c[k], e: c[k + 1], z: 2})); };
-const SRC = portrait
-  ? parts(4, 'mo')
-  : [...(saveData ? [] : parts(8, 'hd')), {url:'v/steep-960.mp4', s:0, e:FRAMES - 1, z:1, starter:true}];
+const BYTES = {
+  hd: [11878741, 19198737, 16626563, 16027752, 20750367, 18331506, 14843029, 20511470],
+  mo: [13168318, 12771575, 15613630, 13724306]
+};
+const parts = (n, name) => { const c = cut(n); return Array.from({length: n}, (_, k) => ({url: `v/${name}-${k + 1}.mp4`, s: c[k], e: c[k + 1], z: 2, total: BYTES[name][k], got: 0})); };
+const SRC = portrait ? parts(4, 'mo') : parts(8, 'hd');
 
 function Slot(src) {
   const v = document.createElement('video');
@@ -345,38 +353,55 @@ function prime(v, url) {
     v.src = url; v.load();
   });
 }
-const loadEl = $('#load'), loadBar = $('#load .tr i'), loadT = $('#loadt');
-const inflight = new Set();              /* sources being fetched, for the progress line */
-const nowF = () => clamp(scrollY / filmLen) * (FRAMES - 1);
-/* what to fetch next: the HD part for where the visitor is, then the light starter, then the nearest HD parts (ahead first) */
-function nextSource() {
-  const F = nowF(), todo = SRC.filter(s => !s.started);
-  if (!todo.length) return null;
-  const dist = s => F < s.s ? s.s - F : F > s.e ? (F - s.e) * 1.6 : 0;
-  const here = todo.find(s => !s.starter && dist(s) === 0);
-  if (here) return here;
-  const st = todo.find(s => s.starter);
-  if (st) return st;
-  return todo.sort((p, q) => dist(p) - dist(q))[0];
-}
+/* ---------- preloader: every part, the fonts and the poster, then the page opens ---------- */
+const pre = $('#pre'), pNum = $('#pnum'), pBar = $('#pbar');
+const root = document.documentElement;
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+root.classList.add('lock'); scrollTo(0, 0);
+let opened = false, shownPct = 0;
+const allBytes = () => SRC.reduce((a, s) => a + s.total, 0);
+const gotBytes = () => SRC.reduce((a, s) => a + (s.ready || s.failed ? s.total : Math.min(s.got, s.total)), 0);
 async function load(src) {
-  src.started = true; src.got = 0; src.total = 1; inflight.add(src);
-  try {
-    const blob = await fetchBlob(src.url, (g, t) => { src.got = g; src.total = t; });
-    const u = URL.createObjectURL(blob);
-    await Promise.all(src.slots.map(o => prime(o.v, u)));
-    src.ready = true;
-    src.slots.forEach(o => { o.shown = -1; kick(o); });
-  } catch (e) { src.failed = true; }
-  inflight.delete(src);
+  for (let tries = 0; tries < 3 && !src.ready; tries++) {
+    src.got = 0;
+    try {
+      const blob = await fetchBlob(src.url, (g, t) => { src.got = g; if (t) src.total = t; });
+      const u = URL.createObjectURL(blob);
+      await Promise.all(src.slots.map(o => prime(o.v, u)));
+      src.ready = true;
+      src.slots.forEach(o => { o.shown = -1; kick(o); });
+    } catch (e) { await new Promise(r => setTimeout(r, 800)); }
+  }
+  if (!src.ready) src.failed = true;
 }
-async function worker() { for (let s; (s = nextSource()); ) await load(s); }
-(async () => {
-  const first = nextSource();
-  if (first) await load(first);                     /* the part on screen gets the whole connection */
-  await Promise.all([worker(), worker()]);          /* then two at a time */
-  if (!SRC.some(s => s.ready)) loadT.textContent = 'The film could not load. The page still works without it.';
-})();
+const queue = [...SRC];
+async function worker() { for (let s; (s = queue.shift()); ) await load(s); }
+const poster = new Promise(r => { const i = new Image(); i.onload = i.onerror = r; i.src = `v/${portrait ? 'poster-m810' : 'poster-1920'}.webp`; });
+const pageLoaded = document.readyState === 'complete' ? Promise.resolve() : new Promise(r => addEventListener('load', r, {once: true}));
+const fontsIn = document.fonts ? document.fonts.ready : Promise.resolve();
+const filmIn = Promise.all([worker(), worker(), worker()]);
+const firstFrame = () => new Promise(r => { const t0 = performance.now(); (function w() { if (lastPick || performance.now() - t0 > 1500) r(); else requestAnimationFrame(w); })(); });
+Promise.all([filmIn, poster, pageLoaded, fontsIn]).then(firstFrame).then(() => {
+  const end = () => {
+    if (shownPct < 100) return requestAnimationFrame(end);
+    setTimeout(() => {
+      opened = true;
+      root.classList.remove('lock'); scrollTo(0, 0); measure();
+      pre.classList.add('out');
+      setTimeout(() => pre.remove(), 1000);
+    }, 250);
+  };
+  end();
+});
+function preTick(dt) {
+  if (!pre.isConnected || opened) return;
+  const done = SRC.every(s => s.ready || s.failed) && lastPick;
+  const goal = done ? 100 : Math.min(99, gotBytes() / allBytes() * 100);
+  shownPct = done && goal - shownPct < 1 ? 100 : shownPct + (goal - shownPct) * (1 - Math.exp(-dt * 6));
+  const n = Math.floor(shownPct);
+  if (pNum.textContent !== String(n)) { pNum.textContent = n; pre.setAttribute('aria-valuenow', n); }
+  pBar.style.transform = `scaleX(${(shownPct / 100).toFixed(4)})`;
+}
 
 /* ---------- the loop: eased film time drives the film and the words ---------- */
 let t = 0, target = 0, last = performance.now(), intro = RM ? 1 : 0, introStart = 0;
@@ -421,15 +446,6 @@ function film(time) {
     if (pick.hi) paint(pick.hi, RM ? (fr > .5 ? 1 : 0) : +f3(bo), 11);
     lastPick = pick;
     if (!filmEl.classList.contains('on')) filmEl.classList.add('on');
-  }
-  /* nothing new to show: whatever is on screen stays */
-  const waiting = !cov.length && inflight.size > 0;
-  loadEl.classList.toggle('done', !waiting);
-  if (waiting) {
-    const fl = [...inflight], loading = fl.find(s => a >= s.s && a < s.e) || fl[0];
-    const f = clamp(loading.got / loading.total);
-    loadBar.style.transform = `scaleX(${f3(f)})`;
-    loadT.textContent = `Loading the film · ${Math.round(f * 100)}%`;
   }
 }
 
@@ -491,7 +507,8 @@ function chapter(n, time) {
 
 function tick(now) {
   const dt = Math.min(.1, (now - last) / 1000); last = now;
-  if (!RM && intro < 1) { if (!introStart) introStart = now; intro = clamp((now - introStart - 300) / 2000); }
+  preTick(dt);
+  if (!RM && intro < 1 && opened) { if (!introStart) introStart = now; intro = clamp((now - introStart - 300) / 2000); }
   if (scrollY !== lastY) { lastY = scrollY; stillSince = now; }
   target = targetFromScroll();
   if (now - stillSince > 140) target = Math.round(target * FPS) / FPS;   /* scrolling stopped: come to rest on a whole frame */
