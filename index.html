@@ -24,7 +24,7 @@ a{color:inherit}
 #stage{position:fixed;inset:0;z-index:0;overflow:hidden;background:#cfc6b6 center/cover no-repeat}
 #film{position:absolute;inset:0;opacity:0;transition:opacity .9s ease}
 #film.on{opacity:1}
-#film video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;pointer-events:none}
+#film video,#film canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
 #stage::after{content:"";position:absolute;inset:0;background:radial-gradient(120% 90% at 50% 45%,transparent 55%,rgba(10,7,5,.38));pointer-events:none}
 #night{position:fixed;inset:0;z-index:1;background:var(--deep);opacity:0;pointer-events:none}
 
@@ -293,95 +293,143 @@ measure();
 addEventListener('resize', measure);
 addEventListener('load', measure);
 
-/* ---------- the film: pairs of videos, crossfaded between neighbouring frames ---------- */
+/* ---------- the film: one file per device, decoded frame by frame onto a canvas ---------- */
 const portrait = innerWidth / innerHeight < .85;
 const stage = $('#stage'), filmEl = $('#film');
 stage.style.backgroundImage = `url(v/${portrait ? 'poster-m810' : 'poster-1920'}.webp)`;
+const KIND = portrait ? 'm' : 'd';
+const BYTES = {d: 28211282, m: 13702460};
+const FILM = {url: `v/film-${KIND}.mp4`, idx: `v/film-${KIND}.json`};
+const canvas = document.createElement('canvas');
+filmEl.appendChild(canvas);
+const ctx = canvas.getContext('2d', {alpha: false});
 
-/* sources: frames [s, e] inclusive; neighbouring segments share their edge frame.
-   Full 1080p in 8 parts (desktop) or 4 portrait parts (phone). All of them load before the page opens. */
-const cut = n => Array.from({length: n + 1}, (_, k) => Math.round(k * (FRAMES - 1) / n));
-const BYTES = {
-  hd: [11878741, 19198737, 16626563, 16027752, 20750367, 18331506, 14843029, 20511470],
-  mo: [13168318, 12771575, 15613630, 13724306]
-};
-const parts = (n, name) => { const c = cut(n); return Array.from({length: n}, (_, k) => ({url: `v/${name}-${k + 1}.mp4`, s: c[k], e: c[k + 1], z: 2, total: BYTES[name][k], got: 0})); };
-const SRC = portrait ? parts(4, 'mo') : parts(8, 'hd');
+let mode = '', shown = false, filmFailed = false, got = 0, total = BYTES[KIND];
+let IDX = null, DATA = null, GOPS = [], gopOf = [];
+let wantF = 0, dir = 1;
 
-function Slot(src) {
+/* WebCodecs: each group of 24 frames starts on a key frame; decode a whole group at once and keep it as pictures */
+const cache = new Map();                 /* frame -> ImageBitmap */
+const held = new Map();                  /* group -> true while its frames are kept */
+let dec = null, decBusy = false, decGop = -1, CFG = null;
+const pending = [];
+function put(g, fi, bmp) { if (held.has(g) && !cache.has(fi)) cache.set(fi, bmp); else bmp.close(); }
+function makeDecoder() {
+  dec = new VideoDecoder({
+    output: f => {
+      const fi = Math.round(f.timestamp * FPS / 1e6), g = decGop;
+      pending.push(createImageBitmap(f).then(b => { f.close(); put(g, fi, b); }, () => f.close()));
+    },
+    error: () => toVideo()
+  });
+  dec.configure(CFG);
+}
+function drop(g) {
+  held.delete(g);
+  for (const fi of GOPS[g].fis) { const b = cache.get(fi); if (b) { b.close(); cache.delete(fi); } }
+}
+function evict() {
+  const g = gopOf[wantF], keep = new Set([g, gopOf[Math.min(wantF + 1, FRAMES - 1)], g + dir]);
+  const extra = [...held.keys()].filter(k => !keep.has(k)).sort((p, q) => Math.abs(q - g) - Math.abs(p - g));
+  while (held.size > 2 && extra.length) drop(extra.shift());
+}
+async function decodeGop(g) {
+  decBusy = true; decGop = g; held.set(g, true);
+  try {
+    for (const c of GOPS[g].chunks)
+      dec.decode(new EncodedVideoChunk({type: c[3] ? 'key' : 'delta', timestamp: Math.round(c[2] * 1e6 / FPS), data: DATA.subarray(c[0], c[0] + c[1])}));
+    await dec.flush();
+    await Promise.all(pending.splice(0));
+  } catch (e) { if (mode === 'wc') toVideo(); }
+  decBusy = false;
+  if (mode === 'wc') { evict(); schedule(); }
+}
+function schedule() {
+  if (mode !== 'wc' || decBusy) return;
+  const g = gopOf[wantF], g2 = gopOf[Math.min(wantF + 1, FRAMES - 1)];
+  for (const x of [g, g2, g + dir]) if (x >= 0 && x < GOPS.length && !held.has(x)) { decodeGop(x); return; }
+}
+let dA = -1, dB = -1, dO = -1;
+function draw(a, b, o) {
+  const A = cache.get(a);
+  if (!A) return false;
+  const B = o > 0 ? cache.get(b) : null;
+  const ob = B ? o : 0;
+  if (a === dA && (B ? b : -1) === dB && ob === dO) return true;
+  ctx.globalAlpha = 1; ctx.drawImage(A, 0, 0);
+  if (B) { ctx.globalAlpha = ob; ctx.drawImage(B, 0, 0); }
+  dA = a; dB = B ? b : -1; dO = ob;
+  return true;
+}
+
+/* fallback for browsers without WebCodecs: the same file in a video element, seeking frame to frame */
+let vid = null, vBusy = false, vSince = 0, vAt = -1, vWant = 0;
+function vKick() {
+  if (!vid) return;
+  if (vBusy) { if (performance.now() - vSince > 450) vBusy = false; else return; }
+  if (vWant === vAt) return;
+  vBusy = true; vAt = vWant; vSince = performance.now();
+  try { vid.currentTime = (vAt + .5) / FPS; } catch (e) { vBusy = false; }
+}
+function toVideo() {
+  if (mode === 'video' || mode === 'video-wait') return;
+  mode = 'video-wait';
+  try { dec && dec.state !== 'closed' && dec.close(); } catch (e) {}
+  for (const [g] of held) drop(g);
   const v = document.createElement('video');
   v.muted = true; v.playsInline = true; v.preload = 'auto';
   v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.disablePictureInPicture = true;
+  v.addEventListener('seeked', () => { vBusy = false; if (!shown) { shown = true; filmEl.classList.add('on'); } vKick(); });
+  v.addEventListener('loadeddata', async () => { try { await v.play(); } catch (e) {} v.pause(); vid = v; mode = 'video'; vAt = -1; vKick(); }, {once: true});
+  v.addEventListener('error', () => { filmFailed = true; }, {once: true});
+  canvas.style.display = 'none';
   filmEl.appendChild(v);
-  const o = {v, src, want:-1, at:-1, shown:-1, busy:false, since:0, op:-1, zi:-1};
-  v.addEventListener('seeked', () => { o.busy = false; o.shown = o.at; kick(o); });
-  return o;
+  v.src = URL.createObjectURL(new Blob([DATA], {type: 'video/mp4'}));
+  v.load();
 }
-function kick(o) {
-  if (!o.src.ready || o.want < 0) return;
-  if (o.busy) { if (performance.now() - o.since > 450) o.busy = false; else return; }
-  if (o.want === o.shown) return;
-  o.busy = true; o.at = o.want; o.since = performance.now();
-  try { o.v.currentTime = (o.at - o.src.s + .5) / FPS; } catch (e) { o.busy = false; }
-}
-function want(o, f) { o.want = f; kick(o); }
-function paint(o, op, z) {
-  if (o.op !== op) { o.v.style.opacity = op; o.op = op; }
-  if (o.zi !== z) { o.v.style.zIndex = z; o.zi = z; }
-}
-SRC.forEach(src => { src.ready = false; src.slots = [Slot(src), Slot(src)]; src.lo = src.slots[0]; src.hi = src.slots[1]; });
 
-/* keep frames a and a+1 on the two videos of a source, reusing whichever already has one */
-function hold(src, a) {
-  const [x, y] = src.slots, b = a + 1;
-  if (y.want === a || x.want === b) { src.lo = y; src.hi = x; } else { src.lo = x; src.hi = y; }
-  want(src.lo, a); want(src.hi, b);
-}
-async function fetchBlob(url, onp) {
+async function fetchBuf(url) {
   const r = await fetch(url);
   if (!r.ok) throw new Error(r.status);
-  const total = +r.headers.get('content-length') || 0;
-  if (!r.body || !total) { const b = await r.blob(); onp && onp(b.size, b.size); return b; }
-  const rd = r.body.getReader(), parts = []; let got = 0;
-  for (;;) { const {done, value} = await rd.read(); if (done) break; parts.push(value); got += value.length; onp && onp(got, total); }
-  return new Blob(parts, {type: 'video/mp4'});
+  const len = +r.headers.get('content-length') || 0;
+  if (len) total = len;
+  if (!r.body) { const b = new Uint8Array(await r.arrayBuffer()); got = b.length; return b; }
+  const rd = r.body.getReader(), parts = []; let n = 0;
+  for (;;) { const {done, value} = await rd.read(); if (done) break; parts.push(value); n += value.length; got = n; }
+  const out = new Uint8Array(n); let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
 }
-function prime(v, url) {
-  return new Promise((res, rej) => {
-    v.addEventListener('loadeddata', async () => { try { await v.play(); } catch (e) {} v.pause(); res(); }, {once:true});
-    v.addEventListener('error', () => rej(v.error), {once:true});
-    v.src = url; v.load();
-  });
+async function loadFilm() {
+  for (let tries = 0; tries < 3 && !DATA; tries++) {
+    try {
+      const [idx, buf] = await Promise.all([fetch(FILM.idx).then(r => { if (!r.ok) throw 0; return r.json(); }), fetchBuf(FILM.url)]);
+      IDX = idx; DATA = buf;
+    } catch (e) { got = 0; await new Promise(r => setTimeout(r, 800)); }
+  }
+  if (!DATA) { filmFailed = true; return; }
+  canvas.width = IDX.w; canvas.height = IDX.h;
+  gopOf = new Array(IDX.n);
+  for (const c of IDX.f) { if (c[3]) GOPS.push({chunks: [], fis: []}); const G = GOPS[GOPS.length - 1]; G.chunks.push(c); G.fis.push(c[2]); gopOf[c[2]] = GOPS.length - 1; }
+  CFG = {codec: IDX.codec, description: Uint8Array.from(atob(IDX.desc), ch => ch.charCodeAt(0)), codedWidth: IDX.w, codedHeight: IDX.h, optimizeForLatency: true};
+  let ok = false;
+  try { ok = 'VideoDecoder' in window && 'createImageBitmap' in window && (await VideoDecoder.isConfigSupported(CFG)).supported; } catch (e) {}
+  if (ok) {
+    try { makeDecoder(); mode = 'wc'; wantF = Math.round(clamp(scrollY / filmLen) * (FRAMES - 1)); schedule(); } catch (e) { toVideo(); }
+  } else toVideo();
 }
-/* ---------- preloader: every part, the fonts and the poster, then the page opens ---------- */
+
+/* ---------- preloader: the film, the fonts and the poster, then the page opens ---------- */
 const pre = $('#pre'), pNum = $('#pnum'), pBar = $('#pbar');
 const root = document.documentElement;
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 root.classList.add('lock'); scrollTo(0, 0);
 let opened = false, shownPct = 0;
-const allBytes = () => SRC.reduce((a, s) => a + s.total, 0);
-const gotBytes = () => SRC.reduce((a, s) => a + (s.ready || s.failed ? s.total : Math.min(s.got, s.total)), 0);
-async function load(src) {
-  for (let tries = 0; tries < 3 && !src.ready; tries++) {
-    src.got = 0;
-    try {
-      const blob = await fetchBlob(src.url, (g, t) => { src.got = g; if (t) src.total = t; });
-      const u = URL.createObjectURL(blob);
-      await Promise.all(src.slots.map(o => prime(o.v, u)));
-      src.ready = true;
-      src.slots.forEach(o => { o.shown = -1; kick(o); });
-    } catch (e) { await new Promise(r => setTimeout(r, 800)); }
-  }
-  if (!src.ready) src.failed = true;
-}
-const queue = [...SRC];
-async function worker() { for (let s; (s = queue.shift()); ) await load(s); }
 const poster = new Promise(r => { const i = new Image(); i.onload = i.onerror = r; i.src = `v/${portrait ? 'poster-m810' : 'poster-1920'}.webp`; });
 const pageLoaded = document.readyState === 'complete' ? Promise.resolve() : new Promise(r => addEventListener('load', r, {once: true}));
 const fontsIn = document.fonts ? document.fonts.ready : Promise.resolve();
-const filmIn = Promise.all([worker(), worker(), worker()]);
-const firstFrame = () => new Promise(r => { const t0 = performance.now(); (function w() { if (lastPick || performance.now() - t0 > 1500) r(); else requestAnimationFrame(w); })(); });
-Promise.all([filmIn, poster, pageLoaded, fontsIn]).then(firstFrame).then(() => {
+const filmIn = loadFilm().then(() => new Promise(r => { const t0 = performance.now(); (function w() { if (shown || filmFailed || performance.now() - t0 > 8000) r(); else requestAnimationFrame(w); })(); }));
+Promise.all([filmIn, poster, pageLoaded, fontsIn]).then(() => {
   const end = () => {
     if (shownPct < 100) return requestAnimationFrame(end);
     setTimeout(() => {
@@ -395,8 +443,8 @@ Promise.all([filmIn, poster, pageLoaded, fontsIn]).then(firstFrame).then(() => {
 });
 function preTick(dt) {
   if (!pre.isConnected || opened) return;
-  const done = SRC.every(s => s.ready || s.failed) && lastPick;
-  const goal = done ? 100 : Math.min(99, gotBytes() / allBytes() * 100);
+  const done = shown || filmFailed;
+  const goal = done ? 100 : Math.min(99, got / total * 100);
   shownPct = done && goal - shownPct < 1 ? 100 : shownPct + (goal - shownPct) * (1 - Math.exp(-dt * 6));
   const n = Math.floor(shownPct);
   if (pNum.textContent !== String(n)) { pNum.textContent = n; pre.setAttribute('aria-valuenow', n); }
@@ -410,42 +458,23 @@ t = target = targetFromScroll();
 let lastY = scrollY, stillSince = 0;
 const bar = $('#bar'), night = $('#night'), over = $('#over');
 
-let lastPick = null;
-function nearest(src, F) {
-  let b = null;
-  for (const o of src.slots) if (o.shown >= 0 && (!b || Math.abs(o.shown - F) < Math.abs(b.shown - F))) b = o;
-  return b;
-}
 function film(time) {
   const F = clamp(time * FPS, 0, FRAMES - 1.0001);
   const a = Math.floor(F), fr = F - a;
-  const cov = SRC.filter(s => s.ready && a >= s.s && a < s.e).sort((p, q) => q.z - p.z);
-  const hdHere = cov.some(s => !s.starter);
-  for (const src of SRC) {
-    if (!src.ready) continue;
-    const f = clamp(a, src.s, src.e - 1);
-    if (src.starter && hdHere) { want(src.lo, f); continue; }   /* the starter only follows along, on one video */
-    hold(src, f);
-  }
-  /* pick what to show: the best source that has both frames, else the closest single frame */
-  let pick = null;
-  for (const src of cov) {
-    if (src.lo.shown === a && src.hi.shown === a + 1) { pick = {src, lo: src.lo, hi: src.hi}; break; }
-    const b = nearest(src, F);
-    if (b && Math.abs(b.shown - F) <= 1.5) { pick = {src, lo: b}; break; }
-  }
-  if (!pick) {
-    let err = Infinity;
-    for (const src of cov) { const b = nearest(src, F); if (b && Math.abs(b.shown - F) < err) { err = Math.abs(b.shown - F); pick = {src, lo: b}; } }
-  }
-  if (pick) {
-    for (const src of SRC) for (const o of src.slots) if (o !== pick.lo && o !== pick.hi) paint(o, 0, 0);
-    paint(pick.lo, 1, 10);
+  if (a !== wantF) { dir = a > wantF ? 1 : -1; wantF = a; }
+  if (mode === 'wc') {
+    schedule();
     /* the blend is short and only while moving; at rest the time sits on a whole frame, so one sharp frame shows */
-    const bq = clamp((fr - .3) / .4), bo = bq * bq * (3 - 2 * bq);
-    if (pick.hi) paint(pick.hi, RM ? (fr > .5 ? 1 : 0) : +f3(bo), 11);
-    lastPick = pick;
-    if (!filmEl.classList.contains('on')) filmEl.classList.add('on');
+    const bq = clamp((fr - .3) / .4), bo = RM ? (fr > .5 ? 1 : 0) : +f3(bq * bq * (3 - 2 * bq));
+    let ok = bo >= 1 ? draw(a + 1, -1, 0) || draw(a, -1, 0) : draw(a, a + 1, bo);
+    if (!ok) {                                 /* not decoded yet: the closest frame that is */
+      let k = -1;
+      for (const fi of cache.keys()) if (k < 0 || Math.abs(fi - F) < Math.abs(k - F)) k = fi;
+      if (k >= 0) ok = draw(k, -1, 0);
+    }
+    if (ok && !shown) { shown = true; filmEl.classList.add('on'); }
+  } else if (mode === 'video') {
+    vWant = Math.min(FRAMES - 1, Math.round(F)); vKick();
   }
 }
 
