@@ -33,6 +33,7 @@ a{color:inherit}
 .ch{position:absolute;inset:0;display:flex;padding:120px var(--pad) 12vh;visibility:hidden}
 .ch.show{visibility:visible}
 .ch::before{content:"";position:absolute;inset:0;opacity:var(--o,0);pointer-events:none}
+.ch.show::before{will-change:opacity}
 .ch.l{align-items:flex-end}
 .ch.l::before{background:linear-gradient(90deg,rgba(14,10,8,.7),rgba(14,10,8,.34) 48%,transparent 74%),linear-gradient(0deg,rgba(14,10,8,.5),transparent 52%)}
 #spaces::before{background:linear-gradient(90deg,rgba(14,10,8,.84),rgba(14,10,8,.62) 45%,rgba(14,10,8,.12) 80%,transparent)}
@@ -40,15 +41,18 @@ a{color:inherit}
 .ch.r::before{background:linear-gradient(270deg,rgba(14,10,8,.7),rgba(14,10,8,.34) 48%,transparent 74%),linear-gradient(0deg,rgba(14,10,8,.5),transparent 52%)}
 .ch.c{align-items:center;justify-content:center;text-align:center}
 .ch.c::before{background:radial-gradient(75% 65% at 50% 52%,rgba(14,10,8,.62),rgba(14,10,8,.26) 70%,rgba(14,10,8,.1))}
-.blk{position:relative;max-width:min(980px,100%);will-change:transform,opacity,filter}
+.blk{position:relative;max-width:min(980px,100%)}
+.ch.show .blk{will-change:transform}
 .ch.c .blk{max-width:min(1180px,100%)}
 h1,h2{margin:0;font-family:Archivo,system-ui,sans-serif;font-weight:300;text-transform:uppercase;font-size:clamp(36px,4.6vw,84px);line-height:1;letter-spacing:-.005em;text-wrap:balance;text-shadow:0 2px 34px rgba(10,7,5,.35)}
 .w{display:inline-block;overflow:hidden;vertical-align:top;padding:.06em .02em .14em;margin:-.06em 0 -.14em}
-.w>span{display:inline-block;will-change:transform,filter;transform:translate3d(0,110%,0)}
+.ch.show .w>span{will-change:transform,filter}
+.w>span{display:inline-block;transform:translate3d(0,110%,0)}
 h1 .b,h2 .b,h2 b{font-weight:700}
 h1{font-size:clamp(44px,6vw,104px)}
 h1 .ln{display:block}h1 .l1{font-size:.45em;letter-spacing:.02em;margin-bottom:.1em}h1 .l3{font-size:.4em;letter-spacing:.02em;margin-top:.35em}
-.pw{display:inline-block;will-change:transform,opacity,filter;opacity:0}
+.pw{display:inline-block;opacity:0}
+.ch.show .pw{will-change:transform,opacity}
 .ch p{text-shadow:0 1px 18px rgba(10,7,5,.5);margin:26px 0 0;font-size:clamp(17px,1.4vw,23px);line-height:1.5;max-width:34em;color:rgba(237,231,209,.92)}
 .ch.r p{margin-left:auto}.ch.c p{margin-inline:auto}
 .go{pointer-events:auto;display:inline-flex;align-items:center;gap:14px;min-height:52px;margin-top:34px;padding:0 28px;border-radius:60px;border:1px solid var(--cream);text-decoration:none;font:500 15px/1 Archivo,sans-serif;letter-spacing:.05em;transition:background .35s,color .35s,transform .2s}
@@ -94,7 +98,7 @@ header .hot{display:inline-flex;align-items:center;gap:10px;min-height:44px;padd
 header .hot:hover{background:var(--cream);color:var(--ink)}
 #bar{position:fixed;left:0;top:0;height:2px;width:100%;z-index:21;background:var(--rust);transform-origin:left;transform:scaleX(0)}
 
-/* preloader: the page opens only when the whole film is in */
+/* preloader: the page opens once the light film and the first sharp seconds are in */
 html.lock,html.lock body{overflow:hidden}
 #pre{position:fixed;inset:0;z-index:100;background:var(--deep);color:var(--cream);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(26px,4vh,44px);transition:opacity .9s cubic-bezier(.6,0,.2,1),visibility 0s .9s}
 #pre img{width:clamp(170px,17vw,250px);height:auto;display:block}
@@ -221,7 +225,7 @@ const $ = s => document.querySelector(s);
 const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const FPS = 24, FRAMES = 940, DUR = FRAMES / FPS;            /* 39.17 s of film */
 const PACE = 1.12;                                           /* viewport heights of scroll per second of film */
-const EASE_RATE = 2.4;                                       /* lower = softer, slower catch-up */
+const EASE_RATE = 9;                                         /* lower = softer, slower catch-up; 9 settles in about a third of a second */
 
 /* ---------- chapters, timed to the film (seconds) ---------- */
 const CH = [
@@ -279,7 +283,7 @@ const eio = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 const f2 = n => n.toFixed(2), f3 = n => n.toFixed(3);
 
 /* ---------- scroll length ---------- */
-let filmLen = 1, vh = innerHeight;
+let filmLen = 1, vh = innerHeight, pageLen = 1;
 function measure() {
   vh = innerHeight;
   filmLen = Math.round(DUR * Math.max(vh, 560) * PACE);
@@ -288,104 +292,178 @@ function measure() {
   $('#to-site').style.top = at(5.6);        /* each anchor lands where its words are fully in */
   $('#to-inside').style.top = at(19.1);
   $('#to-spaces').style.top = at(23.85);
+  pageLen = Math.max(1, document.documentElement.scrollHeight - vh);
 }
 measure();
 addEventListener('resize', measure);
 addEventListener('load', measure);
 
-/* ---------- the film: one file per device, decoded frame by frame onto a canvas ---------- */
+/* ---------- the film, decoded frame by frame onto a canvas ----------
+   Two copies: a light one that loads whole before the page opens, so there is always a picture for any scroll position,
+   and a sharp one that streams in behind it and takes over frame by frame. */
 const portrait = innerWidth / innerHeight < .85;
 const stage = $('#stage'), filmEl = $('#film');
 stage.style.backgroundImage = `url(v/${portrait ? 'poster-m810' : 'poster-1920'}.webp)`;
 const KIND = portrait ? 'm' : 'd';
-const BYTES = {d: 45090094, m: 21966384};
-const VER = 13;                          /* bump when the film files change, so no browser mixes an old file with a new index */
-const PARTS = {d: 2, m: 1};
-const FILM = {urls: Array.from({length: PARTS[KIND]}, (_, i) => `v/film-${KIND}.${i + 1}.mp4?v=${VER}`), idx: `v/film-${KIND}.json?v=${VER}`};
+const VER = 14;                          /* bump when the film files change, so no browser mixes an old file with a new index */
+const OPEN_SECONDS = 1.5;                 /* sharp film needed before the page opens */
 const canvas = document.createElement('canvas');
 filmEl.appendChild(canvas);
 const ctx = canvas.getContext('2d', {alpha: false});
 
-let mode = '', shown = false, filmFailed = false, got = 0, total = BYTES[KIND];
-let IDX = null, DATA = null, GOPS = [], gopOf = [], GLEN = 8;
-let wantF = 0, dir = 1;
+let mode = '', shown = false, filmFailed = false;
+let wantF = 0, dir = 1, vel = 0, velF = 0, velT = 0;   /* vel: film frames per second, smoothed */
+let hd = null, low = null, layers = [];
+const stat = {hd: 0, near: 0, low: 0, miss: 0, err: ''};
 
-/* WebCodecs: the film is cut in short groups that each start on a key frame (8 frames), so any frame is at most a few decodes away.
-   A window of decoded pictures is kept around the frame on screen, more of it ahead in the scroll direction and some behind. */
-const cache = new Map();                 /* frame -> ImageBitmap */
-const held = new Map();                  /* group -> 'busy' | 'ready' */
-const KEEP = portrait ? 72 : 48;         /* pictures kept: phone frames are smaller */
-let dec = null, decBusy = false, decGop = -1, CFG = null;
-const pending = [];
-const stat = {draws: 0, miss: 0, ms: 0, n: 0, err: ''};
-function put(g, fi, bmp) { if (held.has(g) && !cache.has(fi)) cache.set(fi, bmp); else bmp.close(); }
-function makeDecoder() {
-  dec = new VideoDecoder({
-    output: f => {
-      const fi = Math.round(f.timestamp * FPS / 1e6), g = decGop;
-      pending.push(createImageBitmap(f).then(b => { f.close(); put(g, fi, b); }, () => f.close()));
-    },
-    error: e => { stat.err = 'dec:' + (e && e.message || e); toVideo(); }
-  });
-  dec.configure(CFG);
-}
-function drop(g) {
-  held.delete(g);
-  for (const fi of GOPS[g].fis) { const b = cache.get(fi); if (b) { b.close(); cache.delete(fi); } }
-}
-/* which groups matter, most urgent first: the one on screen, then ahead in the scroll direction, with one behind early on */
-let vel = 0, velF = 0, velT = 0;          /* frames per second the film is moving, smoothed */
-function wanted() {
-  /* when the film moves fast, start from where it will be once a group is decoded, not where it is now */
-  const lat = (stat.n ? stat.ms / stat.n : 120) / 1000, lead = Math.min(Math.abs(vel) * lat, 40);
-  const at = clamp(Math.round(wantF + dir * lead), 0, FRAMES - 1);
-  const g = gopOf[at], max = Math.max(3, Math.floor(KEEP / GLEN)), out = [g];
-  const nx = gopOf[Math.min(at + 1, FRAMES - 1)], pv = gopOf[Math.max(at - 1, 0)];
-  if (nx !== g) out.push(nx); if (pv !== g) out.push(pv);
-  for (let k = 1; out.length < max && k < GOPS.length; k++) {
-    for (const x of k === 2 ? [g - dir, g + 2 * dir] : [g + k * dir]) if (out.length < max && x >= 0 && x < GOPS.length && !out.includes(x)) out.push(x);
+/* one copy of the film: streams its bytes in order, decodes short groups (each starts on a key frame) around the frame on screen */
+class Layer {
+  constructor(name, keep) {
+    this.name = name; this.keep = keep; this.fails = 0; this.have = 0; this.size = 0; this.data = null; this.idx = null;
+    this.gops = []; this.gopOf = []; this.cache = new Map(); this.held = new Map();
+    this.busy = false; this.dead = false; this.dec = null; this.ms = 0; this.n = 0; this.pending = [];
   }
-  return out;
+  async index() {
+    const r = await fetch(`v/film-${this.name}.json?v=${VER}`);
+    if (!r.ok) throw new Error('index ' + r.status);
+    const I = this.idx = await r.json();
+    for (const c of I.f) {
+      if (c[3]) this.gops.push({chunks: [], fis: [], end: 0});
+      const G = this.gops[this.gops.length - 1];
+      G.chunks.push(c); G.fis.push(c[2]); G.end = Math.max(G.end, c[0] + c[1]); this.gopOf[c[2]] = this.gops.length - 1;
+    }
+    this.size = I.parts.reduce((x, y) => x + y, 0);
+    this.data = new Uint8Array(this.size);
+    this.cfg = {codec: I.codec, description: Uint8Array.from(atob(I.desc), ch => ch.charCodeAt(0)), codedWidth: I.w, codedHeight: I.h, hardwareAcceleration: 'prefer-software'};
+    /* copying every frame through the graphics card is what made the page stutter, so decode on the processor where the browser allows it */
+    try { if (!(await VideoDecoder.isConfigSupported(this.cfg)).supported) this.cfg.hardwareAcceleration = 'no-preference'; } catch (e) {}
+  }
+  /* parts in order; a dropped connection picks up from the byte it stopped at */
+  async load() {
+    let base = 0;
+    for (let k = 0; k < this.idx.parts.length; k++) {
+      const len = this.idx.parts[k];
+      for (let tries = 0; this.have < base + len;) {
+        const from = this.have - base;
+        try {
+          const r = await fetch(`v/film-${this.name}.${k + 1}.mp4?v=${VER}`, from ? {headers: {Range: `bytes=${from}-`}} : {});
+          if (!r.ok) throw new Error('film ' + r.status);
+          if (from && r.status !== 206) this.have = base;      /* the host ignored the range: start this part again */
+          const rd = r.body.getReader();
+          for (;;) {
+            const {done, value} = await rd.read(); if (done) break;
+            this.data.set(value.subarray(0, base + len - this.have), this.have);
+            this.have = Math.min(base + len, this.have + value.length);
+          }
+          if (this.have < base + len) throw new Error('film cut short');
+        } catch (e) {
+          if (this.have - base > from) tries = 0;
+          if (++tries > 5) throw e;
+          await new Promise(r => setTimeout(r, 500 * tries));
+        }
+      }
+      base += len;
+    }
+  }
+  bytesFor(sec) { return this.gops[this.gopOf[Math.min(FRAMES - 1, Math.round(sec * FPS))]].end; }
+  start() {
+    this.dec = new VideoDecoder({
+      output: f => {
+        const fi = Math.round(f.timestamp * FPS / 1e6), g = this.gopOf[fi];
+        const keep = p => { if (!this.dead && this.held.has(g) && !this.cache.has(fi)) this.cache.set(fi, p); else p.close(); };
+        /* frames decoded on the processor can be kept as they are; frames from the video chip come from a small pool and must be copied out */
+        if (f.format === 'I420') keep(f);
+        else this.pending.push(createImageBitmap(f).then(b => { f.close(); keep(b); }, () => f.close()));
+      },
+      error: e => this.fail(e)
+    });
+    this.dec.configure(this.cfg);
+  }
+  fail(e) {
+    if (this.dead) return;
+    stat.err = this.name + ':' + (e && e.message || e);
+    /* browsers take decoders back from pages left in the background: start again a few times before giving up */
+    if (this.fails++ < 5) {
+      try { if (this.dec && this.dec.state !== 'closed') this.dec.close(); } catch (e) {}
+      for (const g of [...this.held.keys()]) this.drop(g);
+      this.pending = [];
+      try { this.start(); this.busy = false; return; } catch (e) {}
+    }
+    this.stop();
+    layers = layers.filter(L => L !== this);
+    if (!layers.length) toVideo();          /* one copy failing leaves the other running */
+  }
+  stop() {
+    this.dead = true;
+    try { if (this.dec && this.dec.state !== 'closed') this.dec.close(); } catch (e) {}
+    for (const g of [...this.held.keys()]) this.drop(g);
+  }
+  drop(g) {
+    this.held.delete(g);
+    for (const fi of this.gops[g].fis) { const b = this.cache.get(fi); if (b) { b.close(); this.cache.delete(fi); } }
+  }
+  /* which groups matter, most urgent first: on screen, then ahead in the scroll direction, with one behind */
+  wanted() {
+    const lat = (this.n ? this.ms / this.n : 60) / 1000, lead = Math.min(Math.abs(vel) * lat, 40);
+    const here = this.gopOf[wantF], g = this.gopOf[clamp(Math.round(wantF + dir * lead), 0, FRAMES - 1)];
+    const max = Math.max(3, Math.round(this.keep / this.gops[0].fis.length)), out = [];
+    const add = x => { if (out.length < max && x >= 0 && x < this.gops.length && !out.includes(x)) out.push(x); };
+    add(g); add(here); add(g + dir); add(here - dir);
+    for (let k = 2; k < max; k++) add(g + k * dir);
+    return out;
+  }
+  schedule() {
+    if (this.dead || this.busy || !this.dec) return;
+    const list = this.wanted();
+    for (const [g, s] of this.held) if (s === 'ready' && !list.includes(g)) this.drop(g);
+    const g = list.find(x => !this.held.has(x) && this.gops[x].end <= this.have);
+    if (g !== undefined) this.decode(g);
+  }
+  async decode(g) {
+    const dec = this.dec, t0 = performance.now();
+    this.busy = true; this.held.set(g, 'busy');
+    try {
+      for (const c of this.gops[g].chunks)
+        dec.decode(new EncodedVideoChunk({type: c[3] ? 'key' : 'delta', timestamp: Math.round(c[2] * 1e6 / FPS), data: this.data.subarray(c[0], c[0] + c[1])}));
+      await dec.flush();
+      await Promise.all(this.pending.splice(0));
+    } catch (e) { if (dec === this.dec) this.fail(e); return; }
+    if (dec !== this.dec) return;
+    this.fails = 0;
+    this.ms += performance.now() - t0; this.n++;
+    if (this.held.has(g)) this.held.set(g, 'ready');
+    this.busy = false;
+    this.schedule();
+  }
+  near(f, reach) {
+    let k = -1, d = reach + 1;
+    for (const fi of this.cache.keys()) { const x = Math.abs(fi - f); if (x < d) { d = x; k = fi; } }
+    return k;
+  }
 }
-function evict(list) {
-  const keep = new Set(list);
-  for (const [g, s] of held) if (!keep.has(g) && s === 'ready') drop(g);
-}
-async function decodeGop(g) {
-  decBusy = true; decGop = g; held.set(g, 'busy');
-  const t0 = performance.now();
-  try {
-    for (const c of GOPS[g].chunks)
-      dec.decode(new EncodedVideoChunk({type: c[3] ? 'key' : 'delta', timestamp: Math.round(c[2] * 1e6 / FPS), data: DATA.subarray(c[0], c[0] + c[1])}));
-    await dec.flush();
-    await Promise.all(pending.splice(0));
-  } catch (e) { stat.err = stat.err || 'gop' + g + ':' + (e && e.message || e); if (mode === 'wc') toVideo(); }
-  stat.ms += performance.now() - t0; stat.n++;
-  if (held.has(g)) held.set(g, 'ready');
-  decBusy = false;
-  if (mode === 'wc') schedule();
-}
-function schedule() {
-  if (mode !== 'wc' || decBusy || !GOPS.length) return;
-  const list = wanted();
-  evict(list);
-  for (const x of list) if (!held.has(x)) { decodeGop(x); return; }
-}
-let dA = -1, dB = -1, dO = -1;
-function draw(a, b, o) {
-  const A = cache.get(a);
-  if (!A) return false;
-  const B = o > 0 ? cache.get(b) : null;
-  const ob = B ? o : 0;
-  if (a === dA && (B ? b : -1) === dB && ob === dO) return true;
-  ctx.globalAlpha = 1; ctx.drawImage(A, 0, 0);
-  if (B) { ctx.globalAlpha = ob; ctx.drawImage(B, 0, 0); }
-  dA = a; dB = B ? b : -1; dO = ob;
+
+/* put frame f on screen, blended o of the way to f + 1. Best first: the sharp frame, a sharp one within a frame or two,
+   the light copy of the exact frame, then whatever is closest; otherwise the last picture stays up */
+let dKey = '', lastF = -1;
+function show(f, o) {
+  const H = hd && hd.cache, L = low && low.cache;
+  let A = H && H.get(f), B = null, from = 'hd', k = f;
+  if (A) B = o > 0 && H.get(f + 1);
+  else if (H && (k = hd.near(f, 2)) >= 0) { A = H.get(k); from = 'near'; }
+  else if (L && (A = L.get(f))) { k = f; B = o > 0 && L.get(f + 1); from = 'low'; }
+  else if (L && (k = low.near(f, 12)) >= 0) { A = L.get(k); from = 'low'; }
+  if (f !== lastF) { lastF = f; stat[A ? from : 'miss']++; }
+  if (!A) return dKey !== '';
+  const key = `${from === 'low' ? 'l' : 'h'}${k}:${B ? o : 0}`;
+  if (key === dKey) return true;
+  dKey = key;
+  ctx.globalAlpha = 1; ctx.drawImage(A, 0, 0, canvas.width, canvas.height);
+  if (B) { ctx.globalAlpha = o; ctx.drawImage(B, 0, 0, canvas.width, canvas.height); }
   return true;
 }
 
-/* fallback for browsers without WebCodecs: the same file in a video element, seeking frame to frame */
-let vid = null, vBusy = false, vSince = 0, vAt = -1, vWant = 0;
+/* fallback for browsers without WebCodecs: the sharp file in a video element, seeking frame to frame */
+let vid = null, vBusy = false, vSince = 0, vAt = -1, vWant = 0, hdLoaded = null;
 function vKick() {
   if (!vid) return;
   if (vBusy) { if (performance.now() - vSince > 450) vBusy = false; else return; }
@@ -393,65 +471,51 @@ function vKick() {
   vBusy = true; vAt = vWant; vSince = performance.now();
   try { vid.currentTime = (vAt + .5) / FPS; } catch (e) { vBusy = false; }
 }
-function toVideo() {
+async function toVideo() {
   if (mode === 'video' || mode === 'video-wait') return;
   mode = 'video-wait';
-  try { dec && dec.state !== 'closed' && dec.close(); } catch (e) {}
-  for (const [g] of held) drop(g);
+  try { await hdLoaded; } catch (e) { filmFailed = true; return; }
   const v = document.createElement('video');
   v.muted = true; v.playsInline = true; v.preload = 'auto';
   v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.disablePictureInPicture = true;
   v.addEventListener('seeked', () => { vBusy = false; if (!shown) { shown = true; filmEl.classList.add('on'); } vKick(); });
-  v.addEventListener('loadeddata', async () => { try { await v.play(); } catch (e) {} v.pause(); vid = v; mode = 'video'; vAt = -1; vKick(); }, {once: true});
+  v.addEventListener('loadeddata', async () => { try { await v.play(); } catch (e) {} v.pause(); vid = v; mode = 'video'; vAt = -1; canvas.style.display = 'none'; vKick(); }, {once: true});
   v.addEventListener('error', () => { filmFailed = true; }, {once: true});
-  canvas.style.display = 'none';
   filmEl.appendChild(v);
-  v.src = URL.createObjectURL(new Blob([DATA], {type: 'video/mp4'}));
+  v.src = URL.createObjectURL(new Blob([hd.data], {type: 'video/mp4'}));
   v.load();
 }
 
-/* the film comes in a few byte parts (hosts cap file size); fetch them side by side and join them */
-async function fetchPart(url, k, seen) {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(r.status);
-  if (!r.body) { const b = new Uint8Array(await r.arrayBuffer()); seen[k] = b.length; got = seen.reduce((x, y) => x + y, 0); return b; }
-  const rd = r.body.getReader(), parts = []; let n = 0;
-  for (;;) { const {done, value} = await rd.read(); if (done) break; parts.push(value); n += value.length; seen[k] = n; got = seen.reduce((x, y) => x + y, 0); }
-  const out = new Uint8Array(n); let o = 0;
-  for (const p of parts) { out.set(p, o); o += p.length; }
-  return out;
-}
-async function fetchBuf(urls) {
-  const seen = urls.map(() => 0);
-  const bufs = await Promise.all(urls.map((u, k) => fetchPart(u, k, seen)));
-  if (bufs.length === 1) return bufs[0];
-  const out = new Uint8Array(bufs.reduce((x, b) => x + b.length, 0)); let o = 0;
-  for (const b of bufs) { out.set(b, o); o += b.length; }
-  return out;
+/* how much of what the page needs before opening has arrived */
+function openPct() {
+  if (!hd || !low || !hd.size || !low.size) return 0;
+  const need = mode.startsWith('video') ? hd.size : hd.bytesFor(OPEN_SECONDS);
+  return (low.have + Math.min(hd.have, need)) / (low.size + need) * 100;
 }
 async function loadFilm() {
-  for (let tries = 0; tries < 3 && !DATA; tries++) {
-    try {
-      const [idx, buf] = await Promise.all([fetch(FILM.idx).then(r => { if (!r.ok) throw 0; return r.json(); }), fetchBuf(FILM.urls)]);
-      IDX = idx; DATA = buf;
-    } catch (e) { got = 0; await new Promise(r => setTimeout(r, 800)); }
+  const H = new Layer(KIND, portrait ? 60 : 36), S = new Layer(KIND + 'low', 72);
+  for (let tries = 0; ; tries++) {
+    try { await Promise.all([H.idx || H.index(), S.idx || S.index()]); break; }
+    catch (e) { if (tries > 3) { filmFailed = true; return; } await new Promise(r => setTimeout(r, 800)); }
   }
-  if (!DATA) { filmFailed = true; return; }
-  canvas.width = IDX.w; canvas.height = IDX.h;
-  gopOf = new Array(IDX.n);
-  for (const c of IDX.f) { if (c[3]) GOPS.push({chunks: [], fis: []}); const G = GOPS[GOPS.length - 1]; G.chunks.push(c); G.fis.push(c[2]); gopOf[c[2]] = GOPS.length - 1; }
-  GLEN = GOPS[0].fis.length;
-  CFG = {codec: IDX.codec, description: Uint8Array.from(atob(IDX.desc), ch => ch.charCodeAt(0)), codedWidth: IDX.w, codedHeight: IDX.h, optimizeForLatency: true};
+  hd = H; low = S;
+  canvas.width = H.idx.w; canvas.height = H.idx.h;
   let ok = false;
-  try { ok = 'VideoDecoder' in window && 'createImageBitmap' in window && (await VideoDecoder.isConfigSupported(CFG)).supported; } catch (e) {}
-  if (ok) {
-    try { makeDecoder(); mode = 'wc'; wantF = Math.round(clamp(scrollY / filmLen) * (FRAMES - 1)); schedule(); } catch (e) { toVideo(); }
-  } else toVideo();
+  try { ok = 'VideoDecoder' in window && 'createImageBitmap' in window && (await VideoDecoder.isConfigSupported(H.cfg)).supported; } catch (e) {}
+  if (!ok) { hdLoaded = H.load(); return toVideo(); }
+  wantF = Math.round(clamp(scrollY / filmLen) * (FRAMES - 1));
+  try { await S.load(); } catch (e) { stat.err = 'low:' + e.message; }
+  hdLoaded = H.load();
+  hdLoaded.catch(e => { stat.err = 'hd:' + e.message; });     /* the light copy carries on alone */
+  layers = [H, S]; mode = 'wc';
+  for (const L of [...layers]) try { L.start(); } catch (e) { L.fail(e); }
+  const t0 = performance.now();
+  while (mode === 'wc' && H.have < H.bytesFor(OPEN_SECONDS) && performance.now() - t0 < 6000) await new Promise(r => setTimeout(r, 60));
 }
 
-if (/[?&]dbg/.test(location.search)) setInterval(() => { document.title = `${mode} g${GLEN} kept:${cache.size} f:${wantF} miss:${stat.draws ? Math.round(stat.miss / stat.draws * 100) : 0}% of ${stat.draws} dec:${stat.n ? Math.round(stat.ms / stat.n) : 0}ms ${stat.err}`; }, 400);
+if (/[?&]dbg/.test(location.search)) setInterval(() => { document.title = `${mode} hd:${hd ? hd.cache.size : 0} f:${wantF} exact:${stat.hd} near:${stat.near} low:${stat.low} miss:${stat.miss} dec:${hd && hd.n ? Math.round(hd.ms / hd.n) : 0}ms ${stat.err}`; }, 400);
 
-/* ---------- preloader: the film, the fonts and the poster, then the page opens ---------- */
+/* ---------- preloader: the light film, the first sharp seconds, the fonts and the poster, then the page opens ---------- */
 const pre = $('#pre'), pNum = $('#pnum'), pBar = $('#pbar');
 const root = document.documentElement;
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
@@ -476,7 +540,7 @@ Promise.all([filmIn, poster, pageLoaded, fontsIn]).then(() => {
 function preTick(dt) {
   if (!pre.isConnected || opened) return;
   const done = shown || filmFailed;
-  const goal = done ? 100 : Math.min(99, got / total * 100);
+  const goal = done ? 100 : Math.min(99, openPct());
   shownPct = done && goal - shownPct < 1 ? 100 : shownPct + (goal - shownPct) * (1 - Math.exp(-dt * 6));
   const n = Math.floor(shownPct);
   if (pNum.textContent !== String(n)) { pNum.textContent = n; pre.setAttribute('aria-valuenow', n); }
@@ -487,7 +551,7 @@ function preTick(dt) {
 let t = 0, target = 0, last = performance.now(), intro = RM ? 1 : 0, introStart = 0;
 const targetFromScroll = () => clamp(scrollY / filmLen) * DUR;
 t = target = targetFromScroll();
-let lastY = scrollY, stillSince = 0;
+let lastY = scrollY, stillSince = 0, wroteT = -1, wroteY = -1, wroteI = -1, wroteL = -1;
 const bar = $('#bar'), night = $('#night'), over = $('#over');
 
 function film(time) {
@@ -497,19 +561,10 @@ function film(time) {
   const now = performance.now(), dtv = (now - velT) / 1000;
   if (dtv > .05) { vel += ((F - velF) / dtv - vel) * .5; velF = F; velT = now; }
   if (mode === 'wc') {
-    schedule();
+    for (const L of layers) L.schedule();
     /* the blend is short and only while moving; at rest the time sits on a whole frame, so one sharp frame shows */
     const bq = clamp((fr - .35) / .3), bo = RM ? (fr > .5 ? 1 : 0) : +f3(bq * bq * (3 - 2 * bq));
-    const want = bo >= 1 ? a + 1 : a;
-    let ok = bo >= 1 ? draw(a + 1, -1, 0) : draw(a, a + 1, bo);
-    if (want !== stat.last) { stat.last = want; stat.draws++; if (!ok) stat.miss++; }
-    if (!ok) {                                 /* not decoded yet: a decoded frame close by, so the picture keeps moving */
-      let k = -1;
-      for (const fi of cache.keys()) if (k < 0 || Math.abs(fi - F) < Math.abs(k - F)) k = fi;
-      if (k >= 0 && (dA < 0 || Math.abs(k - F) <= 12 || Math.abs(k - F) < Math.abs(dA - F))) ok = draw(k, -1, 0);
-    }
-    /* otherwise the last frame stays up until a closer one is ready */
-    if ((ok || dA >= 0) && !shown) { shown = true; filmEl.classList.add('on'); }
+    if (show(bo >= 1 ? a + 1 : a, bo >= 1 ? 0 : bo) && !shown) { shown = true; filmEl.classList.add('on'); }
   } else if (mode === 'video') {
     vWant = Math.min(FRAMES - 1, Math.round(F)); vKick();
   }
@@ -545,7 +600,6 @@ function chapter(n, time) {
     const qo = RM ? (outP > .5 ? 1 : 0) : eio(clamp(outP * 1.3));
     w.style.opacity = f3(qi * (1 - qo));
     w.style.transform = `translate3d(0,${f2((1 - qi) * 18 - qo * 14)}px,0)`;
-    w.style.filter = !RM && (qi < .98 || qo > .02) ? `blur(${f2((1 - qi) * 6 + qo * 6)}px)` : 'none';
   });
   if (n.go) {
     const gq = eo(clamp(inP * 1.5 - .62)), go = eio(clamp(outP * 1.4));
@@ -581,11 +635,14 @@ function tick(now) {
   t += (target - t) * (1 - Math.exp(-dt * EASE_RATE));
   if (Math.abs(target - t) < .0005) t = target;
   film(t);
+  const y = lastY;
+  if (t === wroteT && y === wroteY && intro === wroteI && pageLen === wroteL) return requestAnimationFrame(tick);
+  wroteT = t; wroteY = y; wroteI = intro; wroteL = pageLen;
   for (const n of nodes) chapter(n, t);
-  const cf = clamp((scrollY - filmLen) / (vh * .85));
+  const cf = clamp((y - filmLen) / (vh * .85));
   night.style.opacity = f3(cf * .97);
   over.style.opacity = f3(1 - clamp(cf * 1.6));
-  bar.style.transform = `scaleX(${clamp(scrollY / (document.documentElement.scrollHeight - vh)).toFixed(4)})`;
+  bar.style.transform = `scaleX(${clamp(y / pageLen).toFixed(4)})`;
   requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);
