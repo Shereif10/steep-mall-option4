@@ -285,9 +285,9 @@ function measure() {
   filmLen = Math.round(DUR * Math.max(vh, 560) * PACE);
   $('#track').style.height = (filmLen + vh) + 'px';
   const at = s => Math.round(s / DUR * filmLen) + 'px';
-  $('#to-site').style.top = at(4.6);
-  $('#to-inside').style.top = at(18.4);
-  $('#to-spaces').style.top = at(23.4);
+  $('#to-site').style.top = at(5.6);        /* each anchor lands where its words are fully in */
+  $('#to-inside').style.top = at(19.1);
+  $('#to-spaces').style.top = at(23.85);
 }
 measure();
 addEventListener('resize', measure);
@@ -590,6 +590,71 @@ function tick(now) {
 }
 requestAnimationFrame(tick);
 if (document.fonts) document.fonts.ready.then(measure);
+
+/* ---------- rest only on whole states: when scrolling stops, glide to the nearest place where the words are fully in ---------- */
+/* windows of film time where a chapter's words are complete (after its words are in, before they start to leave) */
+const REST = [];
+for (const c of CH) {
+  if (c.a < 0) { REST.push([0, c.b - OUT - .2]); continue; }
+  if (c.list) {                                  /* the spaces list: rest on each item once it has fully slid in */
+    const t0 = c.a + 1.6, gap = 1.75, m = c.list.length;
+    for (let i = 0; i < m; i++) REST.push([t0 + i * gap + .95, i < m - 1 ? t0 + (i + 1) * gap : c.b - OUT]);
+    continue;
+  }
+  REST.push([c.a + IN, c.b > 900 ? 1e9 : c.b - OUT]);
+}
+const timeToY = s => s / DUR * filmLen;
+let snapAnim = 0, touching = false, pointerDown = false, lastScrollT = 0, lastDir = 1, prevY = scrollY;
+function restTarget(time) {
+  if (time >= REST[REST.length - 1][0]) return null;           /* the last chapter holds to the end */
+  let best = null, bd = 1e9;
+  for (const [a, b] of REST) {
+    if (time >= a && time <= b) return null;                     /* already complete */
+    const inset = Math.min(.15, (b - a) / 3);
+    const to = time < a ? a + inset : b - inset;
+    /* lean a little toward the way the visitor was scrolling */
+    const d = Math.abs(to - time) * ((to - time) * lastDir >= 0 ? 1 : 1.35);
+    if (d < bd) { bd = d; best = to; }
+  }
+  return best;
+}
+function cancelSnap() { if (snapAnim) { cancelAnimationFrame(snapAnim); snapAnim = 0; } }
+function glideTo(y, ms) {
+  cancelSnap();
+  const y0 = scrollY, dy = y - y0, t0 = performance.now();
+  if (Math.abs(dy) < 2) return;
+  ms = ms || Math.min(1100, Math.max(420, Math.abs(dy) / vh * 520));
+  const step = now => {
+    const k = clamp((now - t0) / ms), e = k < .5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+    scrollTo({top: y0 + dy * e, behavior: 'instant'});
+    snapAnim = k < 1 ? requestAnimationFrame(step) : 0;
+  };
+  snapAnim = requestAnimationFrame(step);
+}
+addEventListener('scroll', () => {
+  if (scrollY !== prevY) { if (!snapAnim) lastDir = scrollY > prevY ? 1 : -1; prevY = scrollY; }
+  if (!snapAnim) lastScrollT = performance.now();
+}, {passive: true});
+for (const ev of ['wheel', 'touchstart', 'keydown']) addEventListener(ev, () => { cancelSnap(); lastScrollT = performance.now(); }, {passive: true});
+addEventListener('touchstart', () => { touching = true; }, {passive: true});
+addEventListener('touchend', () => { touching = false; lastScrollT = performance.now(); }, {passive: true});
+addEventListener('touchcancel', () => { touching = false; }, {passive: true});
+addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') { pointerDown = true; cancelSnap(); } }, {passive: true});
+addEventListener('pointerup', () => { if (pointerDown) { pointerDown = false; lastScrollT = performance.now(); } }, {passive: true});
+setInterval(() => {
+  if (!opened || snapAnim || touching || pointerDown) return;
+  if (performance.now() - lastScrollT < 260) return;          /* still scrolling, or the wheel or a flick is still coasting */
+  if (scrollY > filmLen) return;                               /* past the film: the contact section scrolls freely */
+  const to = restTarget(targetFromScroll());
+  if (to != null) glideTo(Math.round(timeToY(to)));
+}, 90);
+/* the menu glides to its chapter too, instead of jumping */
+for (const a of document.querySelectorAll('a[href^="#to-"]')) a.addEventListener('click', e => {
+  const el = document.querySelector(a.getAttribute('href')); if (!el) return;
+  e.preventDefault();
+  const y = Math.round(el.getBoundingClientRect().top + scrollY);
+  glideTo(y, Math.min(1600, Math.max(600, Math.abs(y - scrollY) / vh * 160)));
+});
 
 /* ---------- form (demo) ---------- */
 $('#form').addEventListener('submit', e => {
