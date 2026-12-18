@@ -315,7 +315,7 @@ const held = new Map();                  /* group -> 'busy' | 'ready' */
 const KEEP = portrait ? 72 : 48;         /* pictures kept: phone frames are smaller */
 let dec = null, decBusy = false, decGop = -1, CFG = null;
 const pending = [];
-const stat = {draws: 0, miss: 0, ms: 0, n: 0};
+const stat = {draws: 0, miss: 0, ms: 0, n: 0, err: ''};
 function put(g, fi, bmp) { if (held.has(g) && !cache.has(fi)) cache.set(fi, bmp); else bmp.close(); }
 function makeDecoder() {
   dec = new VideoDecoder({
@@ -323,7 +323,7 @@ function makeDecoder() {
       const fi = Math.round(f.timestamp * FPS / 1e6), g = decGop;
       pending.push(createImageBitmap(f).then(b => { f.close(); put(g, fi, b); }, () => f.close()));
     },
-    error: () => toVideo()
+    error: e => { stat.err = 'dec:' + (e && e.message || e); toVideo(); }
   });
   dec.configure(CFG);
 }
@@ -353,7 +353,7 @@ async function decodeGop(g) {
       dec.decode(new EncodedVideoChunk({type: c[3] ? 'key' : 'delta', timestamp: Math.round(c[2] * 1e6 / FPS), data: DATA.subarray(c[0], c[0] + c[1])}));
     await dec.flush();
     await Promise.all(pending.splice(0));
-  } catch (e) { if (mode === 'wc') toVideo(); }
+  } catch (e) { stat.err = stat.err || 'gop' + g + ':' + (e && e.message || e); if (mode === 'wc') toVideo(); }
   stat.ms += performance.now() - t0; stat.n++;
   if (held.has(g)) held.set(g, 'ready');
   decBusy = false;
@@ -436,7 +436,7 @@ async function loadFilm() {
   } else toVideo();
 }
 
-if (/[?&]dbg/.test(location.search)) setInterval(() => { document.title = `${mode} g${GLEN} kept:${cache.size} f:${wantF} miss:${stat.draws ? Math.round(stat.miss / stat.draws * 100) : 0}% of ${stat.draws} dec:${stat.n ? Math.round(stat.ms / stat.n) : 0}ms`; }, 400);
+if (/[?&]dbg/.test(location.search)) setInterval(() => { document.title = `${mode} g${GLEN} kept:${cache.size} f:${wantF} miss:${stat.draws ? Math.round(stat.miss / stat.draws * 100) : 0}% of ${stat.draws} dec:${stat.n ? Math.round(stat.ms / stat.n) : 0}ms ${stat.err}`; }, 400);
 
 /* ---------- preloader: the film, the fonts and the poster, then the page opens ---------- */
 const pre = $('#pre'), pNum = $('#pnum'), pBar = $('#pbar');
