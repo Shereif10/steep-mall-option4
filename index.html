@@ -299,8 +299,9 @@ const stage = $('#stage'), filmEl = $('#film');
 stage.style.backgroundImage = `url(v/${portrait ? 'poster-m810' : 'poster-1920'}.webp)`;
 const KIND = portrait ? 'm' : 'd';
 const BYTES = {d: 45090094, m: 21966384};
-const VER = 12;                          /* bump when the film files change, so no browser mixes an old file with a new index */
-const FILM = {url: `v/film-${KIND}.mp4?v=${VER}`, idx: `v/film-${KIND}.json?v=${VER}`};
+const VER = 13;                          /* bump when the film files change, so no browser mixes an old file with a new index */
+const PARTS = {d: 2, m: 1};
+const FILM = {urls: Array.from({length: PARTS[KIND]}, (_, i) => `v/film-${KIND}.${i + 1}.mp4?v=${VER}`), idx: `v/film-${KIND}.json?v=${VER}`};
 const canvas = document.createElement('canvas');
 filmEl.appendChild(canvas);
 const ctx = canvas.getContext('2d', {alpha: false});
@@ -409,22 +410,29 @@ function toVideo() {
   v.load();
 }
 
-async function fetchBuf(url) {
+/* the film comes in a few byte parts (hosts cap file size); fetch them side by side and join them */
+async function fetchPart(url, k, seen) {
   const r = await fetch(url);
   if (!r.ok) throw new Error(r.status);
-  const len = +r.headers.get('content-length') || 0;
-  if (len) total = len;
-  if (!r.body) { const b = new Uint8Array(await r.arrayBuffer()); got = b.length; return b; }
+  if (!r.body) { const b = new Uint8Array(await r.arrayBuffer()); seen[k] = b.length; got = seen.reduce((x, y) => x + y, 0); return b; }
   const rd = r.body.getReader(), parts = []; let n = 0;
-  for (;;) { const {done, value} = await rd.read(); if (done) break; parts.push(value); n += value.length; got = n; }
+  for (;;) { const {done, value} = await rd.read(); if (done) break; parts.push(value); n += value.length; seen[k] = n; got = seen.reduce((x, y) => x + y, 0); }
   const out = new Uint8Array(n); let o = 0;
   for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+async function fetchBuf(urls) {
+  const seen = urls.map(() => 0);
+  const bufs = await Promise.all(urls.map((u, k) => fetchPart(u, k, seen)));
+  if (bufs.length === 1) return bufs[0];
+  const out = new Uint8Array(bufs.reduce((x, b) => x + b.length, 0)); let o = 0;
+  for (const b of bufs) { out.set(b, o); o += b.length; }
   return out;
 }
 async function loadFilm() {
   for (let tries = 0; tries < 3 && !DATA; tries++) {
     try {
-      const [idx, buf] = await Promise.all([fetch(FILM.idx).then(r => { if (!r.ok) throw 0; return r.json(); }), fetchBuf(FILM.url)]);
+      const [idx, buf] = await Promise.all([fetch(FILM.idx).then(r => { if (!r.ok) throw 0; return r.json(); }), fetchBuf(FILM.urls)]);
       IDX = idx; DATA = buf;
     } catch (e) { got = 0; await new Promise(r => setTimeout(r, 800)); }
   }
