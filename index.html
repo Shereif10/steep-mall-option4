@@ -299,14 +299,15 @@ addEventListener('resize', measure);
 addEventListener('load', measure);
 
 /* ---------- the film, decoded frame by frame onto a canvas ----------
-   Two copies: a light one that loads whole before the page opens, so there is always a picture for any scroll position,
-   and a sharp one that streams in behind it and takes over frame by frame. */
+   Two copies: the sharp one everybody sees, fetched in short pieces starting from wherever the visitor is,
+   and a very light one that loads whole before the page opens, only as a stand-in where the sharp film has not arrived yet.
+   Each comes as AV1 (about half the size) and as H.264 for browsers that cannot decode AV1 on the processor. */
 const portrait = innerWidth / innerHeight < .85;
 const stage = $('#stage'), filmEl = $('#film');
 stage.style.backgroundImage = `url(v/${portrait ? 'poster-m810' : 'poster-1920'}.webp)`;
 const KIND = portrait ? 'm' : 'd';
-const VER = 14;                          /* bump when the film files change, so no browser mixes an old file with a new index */
-const OPEN_SECONDS = 1.5;                 /* sharp film needed before the page opens */
+const VER = 15;                          /* bump when the film files change, so no browser mixes an old file with a new index */
+const OPEN_SECONDS = 8;                   /* sharp film needed before the page opens */
 const canvas = document.createElement('canvas');
 filmEl.appendChild(canvas);
 const ctx = canvas.getContext('2d', {alpha: false});
@@ -318,54 +319,70 @@ const stat = {hd: 0, near: 0, low: 0, miss: 0, err: ''};
 
 /* one copy of the film: streams its bytes in order, decodes short groups (each starts on a key frame) around the frame on screen */
 class Layer {
-  constructor(name, keep) {
-    this.name = name; this.keep = keep; this.fails = 0; this.have = 0; this.size = 0; this.data = null; this.idx = null;
+  constructor(name, keep, av1) {
+    this.name = name; this.file = `v/film-${name}${av1 ? '.av1' : ''}`; this.keep = keep; this.fails = 0; this.have = 0; this.size = 0; this.data = null; this.idx = null;
     this.gops = []; this.gopOf = []; this.cache = new Map(); this.held = new Map();
     this.busy = false; this.dead = false; this.dec = null; this.ms = 0; this.n = 0; this.pending = [];
   }
   async index() {
-    const r = await fetch(`v/film-${this.name}.json?v=${VER}`);
+    const r = await fetch(`${this.file}.json?v=${VER}`);
     if (!r.ok) throw new Error('index ' + r.status);
     const I = this.idx = await r.json();
     for (const c of I.f) {
-      if (c[3]) this.gops.push({chunks: [], fis: [], end: 0});
+      if (c[3]) this.gops.push({chunks: [], fis: [], from: c[0], end: 0, in: false});
       const G = this.gops[this.gops.length - 1];
-      G.chunks.push(c); G.fis.push(c[2]); G.end = Math.max(G.end, c[0] + c[1]); this.gopOf[c[2]] = this.gops.length - 1;
+      G.chunks.push(c); G.fis.push(c[2]); G.from = Math.min(G.from, c[0]); G.end = Math.max(G.end, c[0] + c[1]); this.gopOf[c[2]] = this.gops.length - 1;
     }
-    this.size = I.parts.reduce((x, y) => x + y, 0);
+    this.size = I.bytes;
     this.data = new Uint8Array(this.size);
-    this.cfg = {codec: I.codec, description: Uint8Array.from(atob(I.desc), ch => ch.charCodeAt(0)), codedWidth: I.w, codedHeight: I.h, hardwareAcceleration: 'prefer-software'};
+    this.cfg = {codec: I.codec, ...(I.desc && {description: Uint8Array.from(atob(I.desc), ch => ch.charCodeAt(0))}), codedWidth: I.w, codedHeight: I.h, hardwareAcceleration: 'prefer-software'};
     /* copying every frame through the graphics card is what made the page stutter, so decode on the processor where the browser allows it */
     try { if (!(await VideoDecoder.isConfigSupported(this.cfg)).supported) this.cfg.hardwareAcceleration = 'no-preference'; } catch (e) {}
   }
-  /* parts in order; a dropped connection picks up from the byte it stopped at */
-  async load() {
-    let base = 0;
-    for (let k = 0; k < this.idx.parts.length; k++) {
-      const len = this.idx.parts[k];
-      for (let tries = 0; this.have < base + len;) {
-        const from = this.have - base;
-        try {
-          const r = await fetch(`v/film-${this.name}.${k + 1}.mp4?v=${VER}`, from ? {headers: {Range: `bytes=${from}-`}} : {});
-          if (!r.ok) throw new Error('film ' + r.status);
-          if (from && r.status !== 206) this.have = base;      /* the host ignored the range: start this part again */
-          const rd = r.body.getReader();
-          for (;;) {
-            const {done, value} = await rd.read(); if (done) break;
-            this.data.set(value.subarray(0, base + len - this.have), this.have);
-            this.have = Math.min(base + len, this.have + value.length);
-          }
-          if (this.have < base + len) throw new Error('film cut short');
-        } catch (e) {
-          if (this.have - base > from) tries = 0;
-          if (++tries > 5) throw e;
-          await new Promise(r => setTimeout(r, 500 * tries));
+  async bytes(a, z) {                      /* one piece [a, z) of the file, tried again if the connection drops */
+    for (let tries = 0; ; tries++) {
+      try {
+        const r = await fetch(`${this.file}.mp4?v=${VER}`, {headers: {Range: `bytes=${a}-${z - 1}`}});
+        if (!r.ok) throw new Error('film ' + r.status);
+        let at = r.status === 206 ? a : 0, stop = r.status === 206 ? z : this.size, n = 0;   /* 200: the host ignored the range and sent everything */
+        const rd = r.body.getReader();
+        for (;;) {
+          const {done, value} = await rd.read(); if (done) break;
+          const v = value.subarray(0, stop - at);
+          this.data.set(v, at); at += v.length; n += v.length; this.have += v.length;
         }
+        if (at < stop) { this.have -= n; throw new Error('film cut short'); }
+        if (r.status !== 206) for (const G of this.gops) G.in = true;
+        return;
+      } catch (e) {
+        if (tries >= 6) throw e;
+        await new Promise(r => setTimeout(r, 500 * (tries + 1)));
       }
-      base += len;
     }
   }
-  bytesFor(sec) { return this.gops[this.gopOf[Math.min(FRAMES - 1, Math.round(sec * FPS))]].end; }
+  async whole() { await this.bytes(0, this.size); for (const G of this.gops) G.in = true; }
+  /* short pieces, always the nearest one still missing ahead of the visitor, then back to fill what was skipped */
+  async stream() {
+    const asked = new Set(), UNIT = 3;
+    const next = () => {
+      const here = this.gopOf[wantF], n = this.gops.length;
+      for (let k = -1; k < n; k++) { const g = (here + k + n) % n; if (!asked.has(g) && !this.gops[g].in) return g; }
+      return -1;
+    };
+    const worker = async () => {
+      for (let g; (g = next()) >= 0;) {
+        const run = [];
+        for (let x = g; x < this.gops.length && run.length < UNIT && !asked.has(x) && !this.gops[x].in; x++) { asked.add(x); run.push(this.gops[x]); }
+        await this.bytes(run[0].from, run[run.length - 1].end);
+        for (const G of run) G.in = true;
+      }
+    };
+    await Promise.all([worker(), worker()]);
+  }
+  ready(sec) {                             /* share of the first seconds that has arrived */
+    const k = this.gopOf[Math.min(FRAMES - 1, Math.round(sec * FPS))] + 1;
+    return this.gops.slice(0, k).filter(G => G.in).length / k;
+  }
   start() {
     this.dec = new VideoDecoder({
       output: f => {
@@ -416,7 +433,7 @@ class Layer {
     if (this.dead || this.busy || !this.dec) return;
     const list = this.wanted();
     for (const [g, s] of this.held) if (s === 'ready' && !list.includes(g)) this.drop(g);
-    const g = list.find(x => !this.held.has(x) && this.gops[x].end <= this.have);
+    const g = list.find(x => !this.held.has(x) && this.gops[x].in);
     if (g !== undefined) this.decode(g);
   }
   async decode(g) {
@@ -442,14 +459,14 @@ class Layer {
   }
 }
 
-/* put frame f on screen, blended o of the way to f + 1. Best first: the sharp frame, a sharp one within a frame or two,
+/* put frame f on screen, blended o of the way to f + 1. Best first: the sharp frame, a sharp one a few frames away (while moving, that reads better than a soft picture),
    the light copy of the exact frame, then whatever is closest; otherwise the last picture stays up */
 let dKey = '', lastF = -1;
 function show(f, o) {
   const H = hd && hd.cache, L = low && low.cache;
   let A = H && H.get(f), B = null, from = 'hd', k = f;
   if (A) B = o > 0 && H.get(f + 1);
-  else if (H && (k = hd.near(f, 2)) >= 0) { A = H.get(k); from = 'near'; }
+  else if (H && (k = hd.near(f, 6)) >= 0) { A = H.get(k); from = 'near'; }
   else if (L && (A = L.get(f))) { k = f; B = o > 0 && L.get(f + 1); from = 'low'; }
   else if (L && (k = low.near(f, 12)) >= 0) { A = L.get(k); from = 'low'; }
   if (f !== lastF) { lastF = f; stat[A ? from : 'miss']++; }
@@ -489,11 +506,16 @@ async function toVideo() {
 /* how much of what the page needs before opening has arrived */
 function openPct() {
   if (!hd || !low || !hd.size || !low.size) return 0;
-  const need = mode.startsWith('video') ? hd.size : hd.bytesFor(OPEN_SECONDS);
-  return (low.have + Math.min(hd.have, need)) / (low.size + need) * 100;
+  return (mode.startsWith('video') ? hd.have / hd.size : low.have / low.size * .35 + hd.ready(OPEN_SECONDS) * .65) * 100;
+}
+/* AV1 only where it decodes on the processor; elsewhere H.264 is the safer choice */
+async function canAV1() {
+  try { return (await VideoDecoder.isConfigSupported({codec: 'av01.0.09M.08', codedWidth: 1920, codedHeight: 1080, hardwareAcceleration: 'prefer-software'})).supported === true; }
+  catch (e) { return false; }
 }
 async function loadFilm() {
-  const H = new Layer(KIND, portrait ? 60 : 36), S = new Layer(KIND + 'low', 72);
+  const av1 = await canAV1();
+  const H = new Layer(KIND, portrait ? 40 : 48, av1), S = new Layer(KIND + 'low', 72, av1);
   for (let tries = 0; ; tries++) {
     try { await Promise.all([H.idx || H.index(), S.idx || S.index()]); break; }
     catch (e) { if (tries > 3) { filmFailed = true; return; } await new Promise(r => setTimeout(r, 800)); }
@@ -502,15 +524,16 @@ async function loadFilm() {
   canvas.width = H.idx.w; canvas.height = H.idx.h;
   let ok = false;
   try { ok = 'VideoDecoder' in window && 'createImageBitmap' in window && (await VideoDecoder.isConfigSupported(H.cfg)).supported; } catch (e) {}
-  if (!ok) { hdLoaded = H.load(); return toVideo(); }
+  if (!ok) { hdLoaded = H.whole(); return toVideo(); }
   wantF = Math.round(clamp(scrollY / filmLen) * (FRAMES - 1));
-  try { await S.load(); } catch (e) { stat.err = 'low:' + e.message; }
-  hdLoaded = H.load();
+  const light = S.whole().catch(e => { stat.err = 'low:' + e.message; });
+  hdLoaded = H.stream();
   hdLoaded.catch(e => { stat.err = 'hd:' + e.message; });     /* the light copy carries on alone */
   layers = [H, S]; mode = 'wc';
   for (const L of [...layers]) try { L.start(); } catch (e) { L.fail(e); }
+  await light;
   const t0 = performance.now();
-  while (mode === 'wc' && H.have < H.bytesFor(OPEN_SECONDS) && performance.now() - t0 < 6000) await new Promise(r => setTimeout(r, 60));
+  while (mode === 'wc' && H.ready(OPEN_SECONDS) < 1 && performance.now() - t0 < 15000) await new Promise(r => setTimeout(r, 60));
 }
 
 if (/[?&]dbg/.test(location.search)) setInterval(() => { document.title = `${mode} hd:${hd ? hd.cache.size : 0} f:${wantF} exact:${stat.hd} near:${stat.near} low:${stat.low} miss:${stat.miss} dec:${hd && hd.n ? Math.round(hd.ms / hd.n) : 0}ms ${stat.err}`; }, 400);
