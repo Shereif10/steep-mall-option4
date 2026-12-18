@@ -299,7 +299,7 @@ const stage = $('#stage'), filmEl = $('#film');
 stage.style.backgroundImage = `url(v/${portrait ? 'poster-m810' : 'poster-1920'}.webp)`;
 const KIND = portrait ? 'm' : 'd';
 const BYTES = {d: 45090094, m: 21966384};
-const VER = 11;                          /* bump when the film files change, so no browser mixes an old file with a new index */
+const VER = 12;                          /* bump when the film files change, so no browser mixes an old file with a new index */
 const FILM = {url: `v/film-${KIND}.mp4?v=${VER}`, idx: `v/film-${KIND}.json?v=${VER}`};
 const canvas = document.createElement('canvas');
 filmEl.appendChild(canvas);
@@ -333,9 +333,13 @@ function drop(g) {
   for (const fi of GOPS[g].fis) { const b = cache.get(fi); if (b) { b.close(); cache.delete(fi); } }
 }
 /* which groups matter, most urgent first: the one on screen, then ahead in the scroll direction, with one behind early on */
+let vel = 0, velF = 0, velT = 0;          /* frames per second the film is moving, smoothed */
 function wanted() {
-  const g = gopOf[wantF], max = Math.max(3, Math.floor(KEEP / GLEN)), out = [g];
-  const nx = gopOf[Math.min(wantF + 1, FRAMES - 1)], pv = gopOf[Math.max(wantF - 1, 0)];
+  /* when the film moves fast, start from where it will be once a group is decoded, not where it is now */
+  const lat = (stat.n ? stat.ms / stat.n : 120) / 1000, lead = Math.min(Math.abs(vel) * lat, 40);
+  const at = clamp(Math.round(wantF + dir * lead), 0, FRAMES - 1);
+  const g = gopOf[at], max = Math.max(3, Math.floor(KEEP / GLEN)), out = [g];
+  const nx = gopOf[Math.min(at + 1, FRAMES - 1)], pv = gopOf[Math.max(at - 1, 0)];
   if (nx !== g) out.push(nx); if (pv !== g) out.push(pv);
   for (let k = 1; out.length < max && k < GOPS.length; k++) {
     for (const x of k === 2 ? [g - dir, g + 2 * dir] : [g + k * dir]) if (out.length < max && x >= 0 && x < GOPS.length && !out.includes(x)) out.push(x);
@@ -482,6 +486,8 @@ function film(time) {
   const F = clamp(time * FPS, 0, FRAMES - 1.0001);
   const a = Math.floor(F), fr = F - a;
   if (a !== wantF) { dir = a > wantF ? 1 : -1; wantF = a; }
+  const now = performance.now(), dtv = (now - velT) / 1000;
+  if (dtv > .05) { vel += ((F - velF) / dtv - vel) * .5; velF = F; velT = now; }
   if (mode === 'wc') {
     schedule();
     /* the blend is short and only while moving; at rest the time sits on a whole frame, so one sharp frame shows */
@@ -489,12 +495,12 @@ function film(time) {
     const want = bo >= 1 ? a + 1 : a;
     let ok = bo >= 1 ? draw(a + 1, -1, 0) : draw(a, a + 1, bo);
     if (want !== stat.last) { stat.last = want; stat.draws++; if (!ok) stat.miss++; }
-    if (!ok && dA < 0) {                       /* nothing on screen yet: the closest decoded frame */
+    if (!ok) {                                 /* not decoded yet: a decoded frame close by, so the picture keeps moving */
       let k = -1;
       for (const fi of cache.keys()) if (k < 0 || Math.abs(fi - F) < Math.abs(k - F)) k = fi;
-      if (k >= 0) ok = draw(k, -1, 0);
+      if (k >= 0 && (dA < 0 || Math.abs(k - F) <= 12 || Math.abs(k - F) < Math.abs(dA - F))) ok = draw(k, -1, 0);
     }
-    /* otherwise the last frame stays up until the right one is ready, so the picture never jumps back */
+    /* otherwise the last frame stays up until a closer one is ready */
     if ((ok || dA >= 0) && !shown) { shown = true; filmEl.classList.add('on'); }
   } else if (mode === 'video') {
     vWant = Math.min(FRAMES - 1, Math.round(F)); vKick();
