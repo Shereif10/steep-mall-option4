@@ -604,7 +604,7 @@ for (const c of CH) {
   REST.push([c.a + IN, c.b > 900 ? 1e9 : c.b - OUT]);
 }
 const timeToY = s => s / DUR * filmLen;
-let snapAnim = 0, touching = false, pointerDown = false, lastScrollT = 0, lastDir = 1, prevY = scrollY;
+let snapAnim = 0, keyNav = false, touching = false, pointerDown = false, lastScrollT = 0, lastDir = 1, prevY = scrollY;
 function restTarget(time) {
   if (time >= REST[REST.length - 1][0]) return null;           /* the last chapter holds to the end */
   let best = null, bd = 1e9;
@@ -613,10 +613,12 @@ function restTarget(time) {
     const inset = Math.min(.15, (b - a) / 3);
     const to = time < a ? a + inset : b - inset;
     /* lean a little toward the way the visitor was scrolling */
-    const d = Math.abs(to - time) * ((to - time) * lastDir >= 0 ? 1 : 1.35);
+    const ahead = (to - time) * lastDir >= 0;
+    if (keyNav && !ahead) continue;                             /* keys move one way: go on to the next complete state */
+    const d = Math.abs(to - time) * (ahead ? 1 : 2);
     if (d < bd) { bd = d; best = to; }
   }
-  return best;
+  return best == null && keyNav ? (keyNav = false, restTarget(time)) : best;
 }
 function cancelSnap() { if (snapAnim) { cancelAnimationFrame(snapAnim); snapAnim = 0; } }
 function glideTo(y, ms) {
@@ -635,11 +637,14 @@ addEventListener('scroll', () => {
   if (scrollY !== prevY) { if (!snapAnim) lastDir = scrollY > prevY ? 1 : -1; prevY = scrollY; }
   if (!snapAnim) lastScrollT = performance.now();
 }, {passive: true});
-for (const ev of ['wheel', 'touchstart', 'keydown']) addEventListener(ev, () => { cancelSnap(); lastScrollT = performance.now(); }, {passive: true});
+for (const ev of ['wheel', 'touchstart', 'keydown']) addEventListener(ev, e => {
+  if (ev === 'keydown' && /^(Tab|Shift|Control|Alt|Meta)$/.test(e.key)) return;
+  cancelSnap(); keyNav = ev === 'keydown'; lastScrollT = performance.now();
+}, {passive: true});
 addEventListener('touchstart', () => { touching = true; }, {passive: true});
 addEventListener('touchend', () => { touching = false; lastScrollT = performance.now(); }, {passive: true});
 addEventListener('touchcancel', () => { touching = false; }, {passive: true});
-addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') { pointerDown = true; cancelSnap(); } }, {passive: true});
+addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') { pointerDown = true; keyNav = false; cancelSnap(); } }, {passive: true});
 addEventListener('pointerup', () => { if (pointerDown) { pointerDown = false; lastScrollT = performance.now(); } }, {passive: true});
 setInterval(() => {
   if (!opened || snapAnim || touching || pointerDown) return;
