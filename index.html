@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Steep Mall · Option 4</title>
+<link rel="artifact-thumbnail" href="thumb.jpg">
+<meta name="claude:search" content="A landing page for Steep Mall in El Sheikh Zayed where one continuous film of the project plays forward and backward as the visitor scrolls: from above the clouds down to the site, the finished building at sunset, through the entrance into the atrium, and up to the roof at night. Large Archivo capitals, light with bold key words, rise word by word over the film, then a list of the four kinds of space and a register-interest form. A scroll-driven video story, like a product film page.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@300;400;500;700&family=IBM+Plex+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--cream:#EDE7D1;--rust:#986045;--deep:#89463C;--ink:#2B2522;--dark:#16110e;--pad:max(4.5vw,22px)}
+*{box-sizing:border-box;min-width:0}
+html{background:var(--dark)}
+body{margin:0;background:var(--dark);color:var(--cream);font:300 17px/1.55 Archivo,system-ui,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+.mono{font:400 12px/1.4 "IBM Plex Mono",ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase}
+.skip{position:fixed;left:12px;top:-60px;z-index:60;background:var(--cream);color:var(--ink);padding:10px 14px;text-decoration:none}
+.skip:focus{top:12px}
+:focus-visible{outline:2px solid var(--cream);outline-offset:3px}
+
+/* the film */
+#stage{position:fixed;inset:0;z-index:0;overflow:hidden;background:#cfc6b6 center/cover no-repeat}
+#film{position:absolute;inset:0;opacity:0;transition:opacity .9s ease}
+#film.on{opacity:1}
+#film video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;pointer-events:none}
+#stage::after{content:"";position:absolute;inset:0;background:radial-gradient(120% 90% at 50% 45%,transparent 55%,rgba(10,7,5,.38));pointer-events:none}
+#night{position:fixed;inset:0;z-index:1;background:var(--deep);opacity:0;pointer-events:none}
+
+/* text over the film */
+#over{position:fixed;inset:0;z-index:2;pointer-events:none}
+.ch{position:absolute;inset:0;display:flex;padding:120px var(--pad) 12vh;visibility:hidden}
+.ch.show{visibility:visible}
+.ch::before{content:"";position:absolute;inset:0;opacity:var(--o,0);pointer-events:none}
+.ch.l{align-items:flex-end}
+.ch.l::before{background:linear-gradient(90deg,rgba(14,10,8,.7),rgba(14,10,8,.34) 48%,transparent 74%),linear-gradient(0deg,rgba(14,10,8,.5),transparent 52%)}
+#spaces::before{background:linear-gradient(90deg,rgba(14,10,8,.84),rgba(14,10,8,.62) 45%,rgba(14,10,8,.12) 80%,transparent)}
+.ch.r{align-items:flex-end;justify-content:flex-end;text-align:right}
+.ch.r::before{background:linear-gradient(270deg,rgba(14,10,8,.7),rgba(14,10,8,.34) 48%,transparent 74%),linear-gradient(0deg,rgba(14,10,8,.5),transparent 52%)}
+.ch.c{align-items:center;justify-content:center;text-align:center}
+.ch.c::before{background:radial-gradient(75% 65% at 50% 52%,rgba(14,10,8,.62),rgba(14,10,8,.26) 70%,rgba(14,10,8,.1))}
+.blk{position:relative;max-width:min(980px,100%);will-change:transform,opacity,filter}
+.ch.c .blk{max-width:min(1180px,100%)}
+h1,h2{margin:0;font-family:Archivo,system-ui,sans-serif;font-weight:300;text-transform:uppercase;font-size:clamp(36px,4.6vw,84px);line-height:1;letter-spacing:-.005em;text-wrap:balance;text-shadow:0 2px 34px rgba(10,7,5,.35)}
+.w{display:inline-block;overflow:hidden;vertical-align:top;padding:.06em .02em .14em;margin:-.06em 0 -.14em}
+.w>span{display:inline-block;will-change:transform,filter;transform:translate3d(0,110%,0)}
+h1 .b,h2 .b,h2 b{font-weight:700}
+h1{font-size:clamp(44px,6vw,104px)}
+h1 .ln{display:block}h1 .l1{font-size:.45em;letter-spacing:.02em;margin-bottom:.1em}h1 .l3{font-size:.4em;letter-spacing:.02em;margin-top:.35em}
+.pw{display:inline-block;will-change:transform,opacity,filter;opacity:0}
+.ch p{text-shadow:0 1px 18px rgba(10,7,5,.5);margin:26px 0 0;font-size:clamp(17px,1.4vw,23px);line-height:1.5;max-width:34em;color:rgba(237,231,209,.92)}
+.ch.r p{margin-left:auto}.ch.c p{margin-inline:auto}
+.go{pointer-events:auto;display:inline-flex;align-items:center;gap:14px;min-height:52px;margin-top:34px;padding:0 28px;border-radius:60px;border:1px solid var(--cream);text-decoration:none;font:500 15px/1 Archivo,sans-serif;letter-spacing:.05em;transition:background .35s,color .35s,transform .2s}
+.go:hover{background:var(--cream);color:var(--ink)}
+.go:active{transform:scale(.97)}
+.go svg{width:16px;height:16px;transition:transform .35s cubic-bezier(.2,.8,.2,1)}
+.go:hover svg{transform:translateX(4px)}
+
+/* spaces list */
+.sp{list-style:none;margin:38px 0 0;padding:0;border-top:1px solid rgba(237,231,209,.3)}
+.sp b .w>span{transform:none}
+.sp li{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:baseline;gap:6px 26px;padding:18px 0 20px;border-bottom:1px solid rgba(237,231,209,.3);will-change:transform,opacity}
+.sp li::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:1px;background:var(--cream);transform-origin:left;transform:scaleX(var(--ln,0))}
+.sp .i{color:rgba(237,231,209,.7)}
+.sp b{font:400 clamp(22px,2.3vw,40px)/1.1 Archivo,sans-serif;text-transform:uppercase}
+.sp em{font-style:normal;grid-column:2;font-size:clamp(15px,1.15vw,19px);color:rgba(237,231,209,.85)}
+.sp .t{grid-column:3;grid-row:1;color:rgba(237,231,209,.8)}
+#spaces h2{font-size:clamp(34px,4.2vw,74px)}
+.fx{list-style:none;display:flex;flex-wrap:wrap;margin:30px 0 0;padding:0;max-width:640px;border-top:1px solid rgba(237,231,209,.34);will-change:transform,opacity;opacity:0}
+.fx li{flex:1 1 170px;padding:14px 22px 0 0;display:grid;gap:5px;text-shadow:0 1px 14px rgba(10,7,5,.5)}
+.fx .mono{font-size:11px;color:rgba(237,231,209,.72)}
+.fx b{font:500 clamp(15px,1.15vw,19px)/1.3 Archivo,sans-serif}
+.ch.r .fx{margin-left:auto;justify-content:flex-end}.ch.r .fx li{padding:14px 0 0 22px}
+.ch.c .fx{margin-inline:auto;justify-content:center}.ch.c .fx li{flex:0 1 220px;padding:14px 11px 0}
+#ai{position:absolute;right:var(--pad);bottom:24px;font-size:10px;color:rgba(237,231,209,.75);text-shadow:0 1px 10px rgba(10,7,5,.6)}
+
+/* hero bits */
+.cue{position:absolute;left:50%;bottom:34px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:12px;color:var(--cream)}
+.cue i{display:block;width:1px;height:56px;background:linear-gradient(var(--cream),transparent);transform-origin:top;animation:drip 2.2s cubic-bezier(.6,0,.3,1) infinite}
+@keyframes drip{0%{transform:scaleY(0);opacity:1}60%{transform:scaleY(1);opacity:1}100%{transform:scaleY(1);opacity:0}}
+
+/* header */
+header{position:fixed;inset:0 0 auto;z-index:20;display:flex;align-items:center;gap:20px;padding:18px var(--pad)}
+header::before{content:"";position:absolute;inset:0 0 -40px;background:linear-gradient(rgba(14,10,8,.45),transparent);pointer-events:none;z-index:-1}
+header .logo{display:block;width:clamp(118px,11vw,160px);margin-right:auto}
+header .logo img{display:block;width:100%;height:auto}
+header nav{display:flex;gap:4px}
+header nav a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;text-decoration:none;position:relative}
+header nav a::after{content:"";position:absolute;left:14px;right:14px;bottom:10px;height:1px;background:currentColor;transform:scaleX(0);transform-origin:left;transition:transform .45s cubic-bezier(.2,.8,.2,1)}
+header nav a:hover::after{transform:scaleX(1)}
+header .hot b{font-weight:700}
+header .hot{display:inline-flex;align-items:center;gap:10px;min-height:44px;padding:0 20px;border-radius:40px;border:1px solid currentColor;font:500 14px/1 Archivo,sans-serif;letter-spacing:.06em;text-decoration:none;transition:background .3s,color .3s}
+header .hot:hover{background:var(--cream);color:var(--ink)}
+#bar{position:fixed;left:0;top:0;height:2px;width:100%;z-index:21;background:var(--rust);transform-origin:left;transform:scaleX(0)}
+
+/* loading */
+#load{position:fixed;left:var(--pad);bottom:26px;z-index:22;display:flex;align-items:center;gap:14px;color:var(--cream);transition:opacity .6s}
+#load .tr{width:120px;height:1px;background:rgba(237,231,209,.3);overflow:hidden}
+#load .tr i{display:block;height:100%;background:var(--cream);transform-origin:left;transform:scaleX(0);transition:transform .2s linear}
+#load.done{opacity:0;pointer-events:none}
+
+/* scroll track and the sections after the film */
+main{position:relative;z-index:3}
+#track{height:1000vh;pointer-events:none}
+#track a{position:absolute;width:1px;height:1px}
+#contact{min-height:100vh;display:flex;align-items:center;padding:140px var(--pad) 90px}
+.ct{width:100%;max-width:1400px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:clamp(40px,6vw,120px);align-items:end}
+#contact h2{font-size:clamp(40px,5vw,88px)}
+#contact .lead{font-size:clamp(17px,1.4vw,22px);margin:24px 0 0;max-width:30em;color:var(--cream)}
+.big{display:block;margin-top:30px;font:700 clamp(80px,10vw,180px)/1 Archivo,sans-serif;letter-spacing:.01em;color:var(--cream);text-decoration:none;transition:color .3s}
+.big:hover{color:rgba(237,231,209,.75)}
+#contact .site{margin:14px 0 0;color:rgba(237,231,209,.92)}
+form{display:grid;gap:26px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:26px}
+label{display:grid;gap:10px;font:400 12px/1.4 "IBM Plex Mono",monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--cream)}
+input,select{font:300 19px/1.3 Archivo,sans-serif;color:var(--cream);background:transparent;border:0;border-bottom:1px solid rgba(237,231,209,.5);border-radius:0;padding:10px 0 12px;min-height:48px;appearance:none;-webkit-appearance:none;transition:border-color .3s}
+select{background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='8'%3E%3Cpath d='M1 1l6 6 6-6' fill='none' stroke='%23EDE7D1' stroke-width='1.3'/%3E%3C/svg%3E") right 4px center no-repeat;padding-right:28px}
+select option{color:#2B2522}
+input:focus,select:focus{outline:none;border-color:var(--cream);border-bottom-width:2px}
+form button{justify-self:start;min-height:56px;padding:0 34px;border-radius:60px;border:1px solid var(--cream);background:var(--cream);color:var(--ink);font:700 15px/1 Archivo,sans-serif;letter-spacing:.05em;cursor:pointer;transition:background .3s,color .3s,transform .2s}
+form button:hover{background:transparent;color:var(--cream)}
+form button:active{transform:scale(.97)}
+#sent{margin:0;min-height:1.5em;color:rgba(237,231,209,.9)}
+footer{position:relative;z-index:3;padding:46px var(--pad) 40px;border-top:1px solid rgba(237,231,209,.3);background:var(--deep);display:flex;flex-wrap:wrap;gap:24px 60px;align-items:center;justify-content:space-between}
+footer img{width:150px;height:auto;display:block}
+footer p{margin:0;color:rgba(237,231,209,.7);font-size:14px}
+
+@media (max-width:600px){#ai{bottom:14px}}
+@media (max-width:820px){
+  header nav{display:none}
+  header .hot{padding:0 16px}
+  .ch{padding:110px var(--pad) 9vh}
+  .ch.l,.ch.r,.ch.c{align-items:flex-end;justify-content:flex-start;text-align:left}
+  .ch.l::before,.ch.r::before,.ch.c::before,#spaces::before{background:linear-gradient(0deg,rgba(14,10,8,.8),rgba(14,10,8,.5) 50%,rgba(14,10,8,.08) 82%)}
+  .ch.r p,.ch.c p{margin-left:0}
+  #hero.ch{align-items:center;justify-content:center;text-align:center}
+  #hero.ch::before{background:radial-gradient(90% 60% at 50% 50%,rgba(14,10,8,.5),transparent)}
+  #hero p{margin-inline:auto}
+  #spaces::before{background:linear-gradient(0deg,rgba(14,10,8,.86),rgba(14,10,8,.66) 55%,rgba(14,10,8,.4))}
+  h2{font-size:clamp(28px,8vw,48px)}
+  h1{font-size:clamp(34px,10vw,60px)}
+  #spaces h2{font-size:clamp(28px,7.6vw,44px)}
+  .ch p{font-size:16px;margin-top:18px}
+  .ch.r .fx,.ch.c .fx{margin-left:0;justify-content:flex-start}
+  .fx{margin-top:18px}
+  .fx li,.ch.r .fx li,.ch.c .fx li{flex:1 1 130px;padding:11px 14px 0 0}
+  .fx b{font-size:15px}
+  .sp{margin-top:22px}
+  .sp li{padding:12px 0 13px;gap:2px 14px}
+  .sp b{font-size:clamp(19px,5.4vw,26px)}
+  .sp .t{display:none}
+  .ct{grid-template-columns:minmax(0,1fr);align-items:start}
+  .two{grid-template-columns:minmax(0,1fr)}
+  #load{bottom:18px}
+}
+@media (prefers-reduced-motion:reduce){.cue i{animation:none}}
+</style>
+</head>
+<body>
+<a class="skip" href="#contact">Skip to contact</a>
+<div id="bar" aria-hidden="true"></div>
+<header>
+  <a class="logo" href="#top" aria-label="Steep, by CIVILIA Developments, back to the top"><img src="img/logoA-cream.png" alt="Steep, by CIVILIA Developments" width="1200" height="400"></a>
+  <nav aria-label="Sections">
+    <a class="mono" href="#to-site">The site</a>
+    <a class="mono" href="#to-inside">Inside</a>
+    <a class="mono" href="#to-spaces">Spaces</a>
+    <a class="mono" href="#contact">Contact</a>
+  </nav>
+  <a class="hot" href="tel:17703" aria-label="Call 17703">Call <b>17703</b></a>
+</header>
+
+<div id="stage" aria-hidden="true"><div id="film"></div><span id="ai" class="mono">Artist's impression</span></div>
+<div id="night" aria-hidden="true"></div>
+
+<div id="over"></div>
+
+<div id="load" class="mono" role="status" aria-live="polite"><span class="tr"><i></i></span><span id="loadt">Loading the film</span></div>
+
+<main id="top">
+  <div id="track"><a id="to-site"></a><a id="to-inside"></a><a id="to-spaces"></a></div>
+  <section id="contact" aria-labelledby="ct-h">
+    <div class="ct">
+      <div>
+        <h2 id="ct-h">For sales <b>and leasing</b></h2>
+        <p class="lead">Every unit at Steep Mall is for sale or for lease. Tell the sales team which space you want, and whether you would rather buy or lease.</p>
+        <a class="big" href="tel:17703" aria-label="Call 17703">17703</a>
+        <p class="site mono">civiliadevelopments.com</p>
+      </div>
+      <form id="form" novalidate>
+        <div class="two">
+          <label>Name<input id="fname" name="name" autocomplete="name" required></label>
+          <label>Mobile<input id="fphone" name="phone" type="tel" inputmode="tel" autocomplete="tel" required></label>
+        </div>
+        <div class="two">
+          <label>I want to<select id="fmode" name="mode"><option value="buy">Buy a unit</option><option value="lease">Lease a space</option></select></label>
+          <label>Space<select id="ftype" name="type"><option value="shops">Shops</option><option value="dining">Restaurants and cafés</option><option value="clinics">Medical clinics</option><option value="offices">Administrative offices</option></select></label>
+        </div>
+        <button type="submit">Register interest</button>
+        <p id="sent" role="status" aria-live="polite"></p>
+      </form>
+    </div>
+  </section>
+</main>
+<footer>
+  <img src="img/logoA-cream.png" alt="Steep, by CIVILIA Developments" width="1200" height="400">
+  <div><p class="mono">The highest point in El Sheikh Zayed</p><p class="mono">Our partners: ADC · Asset Pillar · Healthy Care</p><p>Visuals of the building are artist's impressions and may differ from the final project. Demo page for review.</p></div>
+</footer>
+
+<script>
+{
+const $ = s => document.querySelector(s);
+const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const FPS = 24, FRAMES = 940, DUR = FRAMES / FPS;            /* 39.17 s of film */
+const PACE = 1.12;                                           /* viewport heights of scroll per second of film */
+const EASE_RATE = 2.4;                                       /* lower = softer, slower catch-up */
+
+/* ---------- chapters, timed to the film (seconds) ---------- */
+const CH = [
+  {id:'hero', a:-1, b:2.5, pos:'c', k:'The highest point in El Sheikh Zayed', h:'Discover / *A higher perspective* / In El Sheikh Zayed', p:'Shops, restaurants, cafés, clinics and offices on a ridge above the city. Every unit is for sale or for lease.', h1:true},
+  {id:'site', a:2.8, b:7.9, pos:'l', k:'The site', h:'A place *one level up*', p:'Steep Mall stands on a ridge in El Sheikh Zayed, with the city laid out below it. The name says it plainly: Steep is the climb, and the reward is the view from the top.', f:[['Where','El Sheikh Zayed'],['Developer','CIVILIA Developments'],['Designed by','ADC']]},
+  {id:'frame', a:8.3, b:12.7, pos:'r', k:'From above', h:'A copper frame *on the ridge*', p:'Seen from above, a copper frame wraps the building. Planted roofs step down toward the street, and the city stretches out on every side.', f:[['Frame','Copper'],['Roofs','Planted']]},
+  {id:'facade', a:13.0, b:16.8, pos:'l', k:'The facade', h:'Copper fins *and glass*', p:'Copper fins, glass and open terraces turn an everyday visit into a view: shopping, dining and meeting, with the horizon as the backdrop.', f:[['Facade','Copper fins and glass'],['Outside','Open terraces']]},
+  {id:'inside', a:17.1, b:20.6, pos:'c', k:'Inside', h:'Shopping on *two floors*', p:'Step in from the plaza and the atrium opens up under a slatted roof, with trees at its heart. Shops, restaurants and cafés line the ground and first floors around it.', f:[['Atrium','Under a slatted roof'],['Floors','Ground and first']]},
+  {id:'spaces', a:20.9, b:30.1, pos:'l', k:'Spaces', h:'Four kinds *of space*', list:[
+    ['Shops','Ground and first floors, around the planted atrium.'],
+    ['Restaurants and cafés','Terraces over the city, with tables under the trees.'],
+    ['Medical clinics','Run with Healthy Care Medical Group.'],
+    ['Administrative offices','Upper floors, with the view from the ridge.']]},
+  {id:'roof', a:30.4, b:33.1, pos:'c', k:'Above the court', h:'Daylight *through the roof*', p:'Daylight falls through the slatted roof and down across every floor. Planted balconies line each level, so there is green wherever you look.', f:[['Roof','Slatted'],['Balconies','Planted']]},
+  {id:'evening', a:33.5, b:36.5, pos:'r', k:'Evening', h:'Dinner with *the city below*', p:'After sunset the roof glows from inside, the court stays lit, and the lights of El Sheikh Zayed come on below.', f:[['Dining','Terraces over the city']]},
+  {id:'lease', a:36.7, b:999, pos:'c', k:'Buy or lease', h:'Buy it *or lease it*', p:'Every unit, from a shop or a café to a clinic or an office, is for sale or for lease. Tell the sales team which space you want, and they will take you through the rest.', f:[['Terms','Sale or lease'],['Hotline','17703']], cta:'Register interest'}
+];
+const esc = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const words = s => s.split(' / ').map((ln, li) => {
+  let bold = false;
+  const ws = ln.split(' ').map(w => {
+    if (w.startsWith('*')) { bold = true; w = w.slice(1); }
+    const end = w.endsWith('*'); if (end) w = w.slice(0, -1);
+    const o = `<span class="w"><span${bold ? ' class="b"' : ''}>${esc(w)}</span></span>`;
+    if (end) bold = false;
+    return o;
+  }).join(' ');
+  return `<span class="ln l${li + 1}">${ws}</span>`;
+}).join(' ');
+const pwords = s => s.split(' ').map(w => `<span class="pw">${esc(w)}</span>`).join(' ');
+const arrow = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8h13M9 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
+$('#over').innerHTML = CH.map(c => `
+  <section class="ch ${c.pos}" id="${c.id}" aria-label="${esc(c.k)}">
+    <div class="blk">
+      ${c.h1 ? `<h1>${words(c.h)}</h1>` : `<h2>${words(c.h)}</h2>`}
+      ${c.p ? `<p>${pwords(c.p)}</p>` : ''}
+      ${c.f ? `<ul class="fx">${c.f.map(x => `<li><span class="mono">${esc(x[0])}</span><b>${esc(x[1])}</b></li>`).join('')}</ul>` : ''}
+      ${c.list ? `<ul class="sp">${c.list.map((x, i) => `<li><span class="i mono">0${i + 1}</span><b>${esc(x[0])}</b><em>${esc(x[1])}</em><span class="t mono">Sale · Lease</span></li>`).join('')}</ul>` : ''}
+      ${c.cta ? `<a class="go" href="#contact">${esc(c.cta)} ${arrow}</a>` : ''}
+    </div>
+    ${c.id === 'hero' ? '<div class="cue mono"><span>Scroll</span><i></i></div>' : ''}
+  </section>`).join('');
+const nodes = CH.map(c => {
+  const el = document.getElementById(c.id);
+  return {c, el, blk: el.querySelector('.blk'), 
+    ws: [...el.querySelectorAll('h1 .w>span, h2 .w>span')], pw: [...el.querySelectorAll('.pw')],
+    go: el.querySelector('.go'), fx: el.querySelector('.fx'), li: [...el.querySelectorAll('.sp li')], cue: el.querySelector('.cue'), on: false};
+});
+
+/* ---------- maths ---------- */
+const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
+const eo = t => 1 - Math.pow(1 - t, 3);
+const eo4 = t => 1 - Math.pow(1 - t, 4);
+const eio = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+const f2 = n => n.toFixed(2), f3 = n => n.toFixed(3);
+
+/* ---------- scroll length ---------- */
+let filmLen = 1, vh = innerHeight;
+function measure() {
+  vh = innerHeight;
+  filmLen = Math.round(DUR * Math.max(vh, 560) * PACE);
+  $('#track').style.height = (filmLen + vh) + 'px';
+  const at = s => Math.round(s / DUR * filmLen) + 'px';
+  $('#to-site').style.top = at(4.6);
+  $('#to-inside').style.top = at(18.4);
+  $('#to-spaces').style.top = at(23.4);
+}
+measure();
+addEventListener('resize', measure);
+addEventListener('load', measure);
+
+/* ---------- the film: pairs of videos, crossfaded between neighbouring frames ---------- */
+const portrait = innerWidth / innerHeight < .85;
+const stage = $('#stage'), filmEl = $('#film');
+stage.style.backgroundImage = `url(v/${portrait ? 'poster-m810' : 'poster-1920'}.webp)`;
+const saveData = !!(navigator.connection && navigator.connection.saveData);
+
+/* sources: frames [s, e] inclusive; neighbouring segments share their edge frame.
+   Full 1080p in 8 short parts (desktop) or 4 portrait parts (phone), so the part you are looking at arrives fast. */
+const cut = n => Array.from({length: n + 1}, (_, k) => Math.round(k * (FRAMES - 1) / n));
+const parts = (n, name) => { const c = cut(n); return Array.from({length: n}, (_, k) => ({url: `v/${name}-${k + 1}.mp4`, s: c[k], e: c[k + 1], z: 2})); };
+const SRC = portrait
+  ? parts(4, 'mo')
+  : [...(saveData ? [] : parts(8, 'hd')), {url:'v/steep-960.mp4', s:0, e:FRAMES - 1, z:1, starter:true}];
+
+function Slot(src) {
+  const v = document.createElement('video');
+  v.muted = true; v.playsInline = true; v.preload = 'auto';
+  v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.disablePictureInPicture = true;
+  filmEl.appendChild(v);
+  const o = {v, src, want:-1, at:-1, shown:-1, busy:false, since:0, op:-1, zi:-1};
+  v.addEventListener('seeked', () => { o.busy = false; o.shown = o.at; kick(o); });
+  return o;
+}
+function kick(o) {
+  if (!o.src.ready || o.want < 0) return;
+  if (o.busy) { if (performance.now() - o.since > 450) o.busy = false; else return; }
+  if (o.want === o.shown) return;
+  o.busy = true; o.at = o.want; o.since = performance.now();
+  try { o.v.currentTime = (o.at - o.src.s + .5) / FPS; } catch (e) { o.busy = false; }
+}
+function want(o, f) { o.want = f; kick(o); }
+function paint(o, op, z) {
+  if (o.op !== op) { o.v.style.opacity = op; o.op = op; }
+  if (o.zi !== z) { o.v.style.zIndex = z; o.zi = z; }
+}
+SRC.forEach(src => { src.ready = false; src.slots = [Slot(src), Slot(src)]; src.lo = src.slots[0]; src.hi = src.slots[1]; });
+
+/* keep frames a and a+1 on the two videos of a source, reusing whichever already has one */
+function hold(src, a) {
+  const [x, y] = src.slots, b = a + 1;
+  if (y.want === a || x.want === b) { src.lo = y; src.hi = x; } else { src.lo = x; src.hi = y; }
+  want(src.lo, a); want(src.hi, b);
+}
+async function fetchBlob(url, onp) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(r.status);
+  const total = +r.headers.get('content-length') || 0;
+  if (!r.body || !total) { const b = await r.blob(); onp && onp(b.size, b.size); return b; }
+  const rd = r.body.getReader(), parts = []; let got = 0;
+  for (;;) { const {done, value} = await rd.read(); if (done) break; parts.push(value); got += value.length; onp && onp(got, total); }
+  return new Blob(parts, {type: 'video/mp4'});
+}
+function prime(v, url) {
+  return new Promise((res, rej) => {
+    v.addEventListener('loadeddata', async () => { try { await v.play(); } catch (e) {} v.pause(); res(); }, {once:true});
+    v.addEventListener('error', () => rej(v.error), {once:true});
+    v.src = url; v.load();
+  });
+}
+const loadEl = $('#load'), loadBar = $('#load .tr i'), loadT = $('#loadt');
+const inflight = new Set();              /* sources being fetched, for the progress line */
+const nowF = () => clamp(scrollY / filmLen) * (FRAMES - 1);
+/* what to fetch next: the HD part for where the visitor is, then the light starter, then the nearest HD parts (ahead first) */
+function nextSource() {
+  const F = nowF(), todo = SRC.filter(s => !s.started);
+  if (!todo.length) return null;
+  const dist = s => F < s.s ? s.s - F : F > s.e ? (F - s.e) * 1.6 : 0;
+  const here = todo.find(s => !s.starter && dist(s) === 0);
+  if (here) return here;
+  const st = todo.find(s => s.starter);
+  if (st) return st;
+  return todo.sort((p, q) => dist(p) - dist(q))[0];
+}
+async function load(src) {
+  src.started = true; src.got = 0; src.total = 1; inflight.add(src);
+  try {
+    const blob = await fetchBlob(src.url, (g, t) => { src.got = g; src.total = t; });
+    const u = URL.createObjectURL(blob);
+    await Promise.all(src.slots.map(o => prime(o.v, u)));
+    src.ready = true;
+    src.slots.forEach(o => { o.shown = -1; kick(o); });
+  } catch (e) { src.failed = true; }
+  inflight.delete(src);
+}
+async function worker() { for (let s; (s = nextSource()); ) await load(s); }
+(async () => {
+  const first = nextSource();
+  if (first) await load(first);                     /* the part on screen gets the whole connection */
+  await Promise.all([worker(), worker()]);          /* then two at a time */
+  if (!SRC.some(s => s.ready)) loadT.textContent = 'The film could not load. The page still works without it.';
+})();
+
+/* ---------- the loop: eased film time drives the film and the words ---------- */
+let t = 0, target = 0, last = performance.now(), intro = RM ? 1 : 0, introStart = 0;
+const targetFromScroll = () => clamp(scrollY / filmLen) * DUR;
+t = target = targetFromScroll();
+let lastY = scrollY, stillSince = 0;
+const bar = $('#bar'), night = $('#night'), over = $('#over');
+
+let lastPick = null;
+function nearest(src, F) {
+  let b = null;
+  for (const o of src.slots) if (o.shown >= 0 && (!b || Math.abs(o.shown - F) < Math.abs(b.shown - F))) b = o;
+  return b;
+}
+function film(time) {
+  const F = clamp(time * FPS, 0, FRAMES - 1.0001);
+  const a = Math.floor(F), fr = F - a;
+  const cov = SRC.filter(s => s.ready && a >= s.s && a < s.e).sort((p, q) => q.z - p.z);
+  const hdHere = cov.some(s => !s.starter);
+  for (const src of SRC) {
+    if (!src.ready) continue;
+    const f = clamp(a, src.s, src.e - 1);
+    if (src.starter && hdHere) { want(src.lo, f); continue; }   /* the starter only follows along, on one video */
+    hold(src, f);
+  }
+  /* pick what to show: the best source that has both frames, else the closest single frame */
+  let pick = null;
+  for (const src of cov) {
+    if (src.lo.shown === a && src.hi.shown === a + 1) { pick = {src, lo: src.lo, hi: src.hi}; break; }
+    const b = nearest(src, F);
+    if (b && Math.abs(b.shown - F) <= 1.5) { pick = {src, lo: b}; break; }
+  }
+  if (!pick) {
+    let err = Infinity;
+    for (const src of cov) { const b = nearest(src, F); if (b && Math.abs(b.shown - F) < err) { err = Math.abs(b.shown - F); pick = {src, lo: b}; } }
+  }
+  if (pick) {
+    for (const src of SRC) for (const o of src.slots) if (o !== pick.lo && o !== pick.hi) paint(o, 0, 0);
+    paint(pick.lo, 1, 10);
+    /* the blend is short and only while moving; at rest the time sits on a whole frame, so one sharp frame shows */
+    const bq = clamp((fr - .3) / .4), bo = bq * bq * (3 - 2 * bq);
+    if (pick.hi) paint(pick.hi, RM ? (fr > .5 ? 1 : 0) : +f3(bo), 11);
+    lastPick = pick;
+    if (!filmEl.classList.contains('on')) filmEl.classList.add('on');
+  }
+  /* nothing new to show: whatever is on screen stays */
+  const waiting = !cov.length && inflight.size > 0;
+  loadEl.classList.toggle('done', !waiting);
+  if (waiting) {
+    const fl = [...inflight], loading = fl.find(s => a >= s.s && a < s.e) || fl[0];
+    const f = clamp(loading.got / loading.total);
+    loadBar.style.transform = `scaleX(${f3(f)})`;
+    loadT.textContent = `Loading the film · ${Math.round(f * 100)}%`;
+  }
+}
+
+/* words: in, hold, out, all from the eased time */
+const IN = 1.5, OUT = 1.0, WS = .07, PS = .018;
+function chapter(n, time) {
+  const c = n.c;
+  let inP, outP;
+  if (c.a < 0) { inP = intro; outP = clamp((time - (c.b - OUT - .2)) / (OUT + .2)); }
+  else { inP = clamp((time - c.a) / IN); outP = c.b > 900 ? 0 : clamp((time - (c.b - OUT)) / OUT); }
+  const vis = time >= c.a - .02 && time <= c.b + .02 && inP > 0 && outP < 1;
+  if (vis !== n.on) { n.el.classList.toggle('show', vis); n.on = vis; }
+  if (!vis) return;
+  const life = c.a < 0 ? clamp(time / c.b) : clamp((time - c.a) / Math.min(c.b - c.a, 8));
+  n.el.style.setProperty('--o', f3(eo(clamp(inP * 1.6)) * (1 - eio(outP))));
+  /* the whole block drifts up slowly while it is on screen */
+  n.blk.style.transform = RM ? 'none' : `translate3d(0,${f2(26 - life * 52)}px,0)`;
+  /* headline: each word rises out of its own mask, sharpens, then leaves upward in turn */
+  const nw = n.ws.length, sp = 1 + WS * (nw - 1);
+  n.ws.forEach((w, i) => {
+    const qi = RM ? (inP > 0 ? 1 : 0) : eo4(clamp(inP * sp - i * WS));
+    const qo = RM ? (outP > .5 ? 1 : 0) : eio(clamp(outP * sp - i * WS));
+    const y = (1 - qi) * 112 - qo * 112, r = (1 - qi) * 5 - qo * 3, bl = (1 - qi) * 10 + qo * 8;
+    w.style.transform = `translate3d(0,${f2(y)}%,0) rotate(${f2(r)}deg)`;
+    w.style.filter = bl > .05 && !RM ? `blur(${f2(bl)}px)` : 'none';
+  });
+  /* body copy: word by word, after the headline */
+  const np = n.pw.length, ps = 1 + PS * (np - 1);
+  n.pw.forEach((w, i) => {
+    const qi = RM ? (inP > 0 ? 1 : 0) : eo(clamp((inP * 1.45 - .4) * ps - i * PS));
+    const qo = RM ? (outP > .5 ? 1 : 0) : eio(clamp(outP * 1.3));
+    w.style.opacity = f3(qi * (1 - qo));
+    w.style.transform = `translate3d(0,${f2((1 - qi) * 18 - qo * 14)}px,0)`;
+    w.style.filter = !RM && (qi < .98 || qo > .02) ? `blur(${f2((1 - qi) * 6 + qo * 6)}px)` : 'none';
+  });
+  if (n.go) {
+    const gq = eo(clamp(inP * 1.5 - .62)), go = eio(clamp(outP * 1.4));
+    n.go.style.opacity = f3(gq * (1 - go));
+    n.go.style.transform = `translate3d(0,${f2((1 - gq) * 26)}px,0) scale(${f3(.94 + gq * .06)})`;
+  }
+  if (n.fx) {
+    const fq = eo(clamp(inP * 1.5 - .55)), fo = eio(clamp(outP * 1.4));
+    n.fx.style.opacity = f3(fq * (1 - fo));
+    n.fx.style.transform = `translate3d(0,${f2((1 - fq) * 20 - fo * 10)}px,0)`;
+  }
+  if (n.cue) n.cue.style.opacity = f3(eo(clamp(intro * 1.4 - .5)) * (1 - clamp(time / .9)));
+  if (n.li.length) {
+    const t0 = c.a + 1.6, gap = 1.75, m = n.li.length, all = time > t0 + (m - 1) * gap + 1.4;
+    const active = Math.min(m - 1, Math.floor((time - t0) / gap));
+    const lo = eio(clamp(outP * 1.3));
+    n.li.forEach((li, i) => {
+      const q = RM ? (time >= t0 + i * gap ? 1 : 0) : eo4(clamp((time - (t0 + i * gap)) / .95));
+      li.style.opacity = f3(q * (all || i === active ? 1 : .5) * (1 - lo));
+      li.style.transform = `translate3d(${f2((1 - q) * -60 - lo * 30)}px,0,0)`;
+      li.style.setProperty('--ln', f3(i === active && !all ? eo(clamp((time - (t0 + i * gap)) / 1.2)) : 0));
+    });
+  }
+}
+
+function tick(now) {
+  const dt = Math.min(.1, (now - last) / 1000); last = now;
+  if (!RM && intro < 1) { if (!introStart) introStart = now; intro = clamp((now - introStart - 300) / 2000); }
+  if (scrollY !== lastY) { lastY = scrollY; stillSince = now; }
+  target = targetFromScroll();
+  if (now - stillSince > 140) target = Math.round(target * FPS) / FPS;   /* scrolling stopped: come to rest on a whole frame */
+  t += (target - t) * (1 - Math.exp(-dt * EASE_RATE));
+  if (Math.abs(target - t) < .0005) t = target;
+  film(t);
+  for (const n of nodes) chapter(n, t);
+  const cf = clamp((scrollY - filmLen) / (vh * .85));
+  night.style.opacity = f3(cf * .97);
+  over.style.opacity = f3(1 - clamp(cf * 1.6));
+  bar.style.transform = `scaleX(${clamp(scrollY / (document.documentElement.scrollHeight - vh)).toFixed(4)})`;
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+if (document.fonts) document.fonts.ready.then(measure);
+
+/* ---------- form (demo) ---------- */
+$('#form').addEventListener('submit', e => {
+  e.preventDefault();
+  const name = $('#fname').value.trim(), phone = $('#fphone').value.trim();
+  if (!name || phone.replace(/\D/g, '').length < 8) { $('#sent').textContent = 'Please add your name and a mobile number.'; return; }
+  $('#sent').textContent = `Thank you, ${name}. This demo form is not connected yet, so nothing was sent. The sales team is on 17703.`;
+  e.target.reset();
+});
+
+}
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
