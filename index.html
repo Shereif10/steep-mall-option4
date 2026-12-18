@@ -298,21 +298,24 @@ const portrait = innerWidth / innerHeight < .85;
 const stage = $('#stage'), filmEl = $('#film');
 stage.style.backgroundImage = `url(v/${portrait ? 'poster-m810' : 'poster-1920'}.webp)`;
 const KIND = portrait ? 'm' : 'd';
-const BYTES = {d: 28211282, m: 13702460};
+const BYTES = {d: 45084219, m: 21960509};
 const FILM = {url: `v/film-${KIND}.mp4`, idx: `v/film-${KIND}.json`};
 const canvas = document.createElement('canvas');
 filmEl.appendChild(canvas);
 const ctx = canvas.getContext('2d', {alpha: false});
 
 let mode = '', shown = false, filmFailed = false, got = 0, total = BYTES[KIND];
-let IDX = null, DATA = null, GOPS = [], gopOf = [];
+let IDX = null, DATA = null, GOPS = [], gopOf = [], GLEN = 8;
 let wantF = 0, dir = 1;
 
-/* WebCodecs: each group of 24 frames starts on a key frame; decode a whole group at once and keep it as pictures */
+/* WebCodecs: the film is cut in short groups that each start on a key frame (8 frames), so any frame is at most a few decodes away.
+   A window of decoded pictures is kept around the frame on screen, more of it ahead in the scroll direction and some behind. */
 const cache = new Map();                 /* frame -> ImageBitmap */
-const held = new Map();                  /* group -> true while its frames are kept */
+const held = new Map();                  /* group -> 'busy' | 'ready' */
+const KEEP = portrait ? 72 : 48;         /* pictures kept: phone frames are smaller */
 let dec = null, decBusy = false, decGop = -1, CFG = null;
 const pending = [];
+const stat = {draws: 0, miss: 0, ms: 0, n: 0};
 function put(g, fi, bmp) { if (held.has(g) && !cache.has(fi)) cache.set(fi, bmp); else bmp.close(); }
 function makeDecoder() {
   dec = new VideoDecoder({
@@ -328,26 +331,39 @@ function drop(g) {
   held.delete(g);
   for (const fi of GOPS[g].fis) { const b = cache.get(fi); if (b) { b.close(); cache.delete(fi); } }
 }
-function evict() {
-  const g = gopOf[wantF], keep = new Set([g, gopOf[Math.min(wantF + 1, FRAMES - 1)], g + dir]);
-  const extra = [...held.keys()].filter(k => !keep.has(k)).sort((p, q) => Math.abs(q - g) - Math.abs(p - g));
-  while (held.size > 2 && extra.length) drop(extra.shift());
+/* which groups matter, most urgent first: the one on screen, then ahead in the scroll direction, with one behind early on */
+function wanted() {
+  const g = gopOf[wantF], max = Math.max(3, Math.floor(KEEP / GLEN)), out = [g];
+  const nx = gopOf[Math.min(wantF + 1, FRAMES - 1)], pv = gopOf[Math.max(wantF - 1, 0)];
+  if (nx !== g) out.push(nx); if (pv !== g) out.push(pv);
+  for (let k = 1; out.length < max && k < GOPS.length; k++) {
+    for (const x of k === 2 ? [g - dir, g + 2 * dir] : [g + k * dir]) if (out.length < max && x >= 0 && x < GOPS.length && !out.includes(x)) out.push(x);
+  }
+  return out;
+}
+function evict(list) {
+  const keep = new Set(list);
+  for (const [g, s] of held) if (!keep.has(g) && s === 'ready') drop(g);
 }
 async function decodeGop(g) {
-  decBusy = true; decGop = g; held.set(g, true);
+  decBusy = true; decGop = g; held.set(g, 'busy');
+  const t0 = performance.now();
   try {
     for (const c of GOPS[g].chunks)
       dec.decode(new EncodedVideoChunk({type: c[3] ? 'key' : 'delta', timestamp: Math.round(c[2] * 1e6 / FPS), data: DATA.subarray(c[0], c[0] + c[1])}));
     await dec.flush();
     await Promise.all(pending.splice(0));
   } catch (e) { if (mode === 'wc') toVideo(); }
+  stat.ms += performance.now() - t0; stat.n++;
+  if (held.has(g)) held.set(g, 'ready');
   decBusy = false;
-  if (mode === 'wc') { evict(); schedule(); }
+  if (mode === 'wc') schedule();
 }
 function schedule() {
-  if (mode !== 'wc' || decBusy) return;
-  const g = gopOf[wantF], g2 = gopOf[Math.min(wantF + 1, FRAMES - 1)];
-  for (const x of [g, g2, g + dir]) if (x >= 0 && x < GOPS.length && !held.has(x)) { decodeGop(x); return; }
+  if (mode !== 'wc' || decBusy || !GOPS.length) return;
+  const list = wanted();
+  evict(list);
+  for (const x of list) if (!held.has(x)) { decodeGop(x); return; }
 }
 let dA = -1, dB = -1, dO = -1;
 function draw(a, b, o) {
@@ -411,6 +427,7 @@ async function loadFilm() {
   canvas.width = IDX.w; canvas.height = IDX.h;
   gopOf = new Array(IDX.n);
   for (const c of IDX.f) { if (c[3]) GOPS.push({chunks: [], fis: []}); const G = GOPS[GOPS.length - 1]; G.chunks.push(c); G.fis.push(c[2]); gopOf[c[2]] = GOPS.length - 1; }
+  GLEN = GOPS[0].fis.length;
   CFG = {codec: IDX.codec, description: Uint8Array.from(atob(IDX.desc), ch => ch.charCodeAt(0)), codedWidth: IDX.w, codedHeight: IDX.h, optimizeForLatency: true};
   let ok = false;
   try { ok = 'VideoDecoder' in window && 'createImageBitmap' in window && (await VideoDecoder.isConfigSupported(CFG)).supported; } catch (e) {}
@@ -419,7 +436,7 @@ async function loadFilm() {
   } else toVideo();
 }
 
-if (/[?&]dbg/.test(location.search)) setInterval(() => { document.title = `${mode} frames:${cache.size} groups:${held.size} f:${wantF}`; }, 400);
+if (/[?&]dbg/.test(location.search)) setInterval(() => { document.title = `${mode} g${GLEN} kept:${cache.size} f:${wantF} miss:${stat.draws ? Math.round(stat.miss / stat.draws * 100) : 0}% of ${stat.draws} dec:${stat.n ? Math.round(stat.ms / stat.n) : 0}ms`; }, 400);
 
 /* ---------- preloader: the film, the fonts and the poster, then the page opens ---------- */
 const pre = $('#pre'), pNum = $('#pnum'), pBar = $('#pbar');
@@ -467,14 +484,17 @@ function film(time) {
   if (mode === 'wc') {
     schedule();
     /* the blend is short and only while moving; at rest the time sits on a whole frame, so one sharp frame shows */
-    const bq = clamp((fr - .3) / .4), bo = RM ? (fr > .5 ? 1 : 0) : +f3(bq * bq * (3 - 2 * bq));
-    let ok = bo >= 1 ? draw(a + 1, -1, 0) || draw(a, -1, 0) : draw(a, a + 1, bo);
-    if (!ok) {                                 /* not decoded yet: the closest frame that is */
+    const bq = clamp((fr - .35) / .3), bo = RM ? (fr > .5 ? 1 : 0) : +f3(bq * bq * (3 - 2 * bq));
+    const want = bo >= 1 ? a + 1 : a;
+    let ok = bo >= 1 ? draw(a + 1, -1, 0) : draw(a, a + 1, bo);
+    if (want !== stat.last) { stat.last = want; stat.draws++; if (!ok) stat.miss++; }
+    if (!ok && dA < 0) {                       /* nothing on screen yet: the closest decoded frame */
       let k = -1;
       for (const fi of cache.keys()) if (k < 0 || Math.abs(fi - F) < Math.abs(k - F)) k = fi;
       if (k >= 0) ok = draw(k, -1, 0);
     }
-    if (ok && !shown) { shown = true; filmEl.classList.add('on'); }
+    /* otherwise the last frame stays up until the right one is ready, so the picture never jumps back */
+    if ((ok || dA >= 0) && !shown) { shown = true; filmEl.classList.add('on'); }
   } else if (mode === 'video') {
     vWant = Math.min(FRAMES - 1, Math.round(F)); vKick();
   }
