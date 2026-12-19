@@ -306,10 +306,10 @@ const portrait = innerWidth / innerHeight < .85;
 const stage = $('#stage'), filmEl = $('#film');
 stage.style.backgroundImage = `url(v/${portrait ? 'poster-m810' : 'poster-1920'}.webp)`;
 const KIND = portrait ? 'm' : 'd';
-const VER = 17;                          /* bump when the film files change, so no browser mixes an old file with a new index */
-const OPEN_SECONDS = 8;                   /* film needed before the page opens, at the least */
-const TAIL = 8;                          /* and what is left must be no more than this many seconds of downloading */
-const LONGEST = 25;                      /* on a very slow line, open after this many seconds anyway */
+const VER = 18;                          /* bump when the film files change, so no browser mixes an old file with a new index */
+const OPEN_SECONDS = 5;                   /* film needed before the page opens, at the least */
+const TAIL = 25;                         /* and what is left must be no more than this many seconds of downloading */
+const LONGEST = 15;                      /* on a very slow line, open after this many seconds anyway */
 const canvas = document.createElement('canvas');
 filmEl.appendChild(canvas);
 const ctx = canvas.getContext('2d', {alpha: false});
@@ -336,6 +336,8 @@ class Film {
       G.chunks.push(c); G.fis.push(c[2]); G.from = Math.min(G.from, c[0]); G.end = Math.max(G.end, c[0] + c[1]); this.gopOf[c[2]] = this.gops.length - 1;
     }
     this.size = I.bytes;
+    const open = this.gopOf[Math.round(OPEN_SECONDS * FPS)];
+    this.base = this.gops.reduce((n, G, g) => n + (g <= open ? G.end - G.from : g % 2 ? 0 : G.chunks[0][1]), 0);
     this.data = new Uint8Array(this.size);
     this.cfg = {codec: I.codec, ...(I.desc && {description: Uint8Array.from(atob(I.desc), ch => ch.charCodeAt(0))}), codedWidth: I.w, codedHeight: I.h, hardwareAcceleration: 'prefer-software'};
     /* copying every frame through the graphics card is what made the page stutter, so decode on the processor where the browser allows it */
@@ -363,11 +365,11 @@ class Film {
     }
   }
   async whole() { await this.bytes(0, this.size); for (const G of this.gops) G.in = G.key = true; }
-  /* first the opening seconds, then one sharp frame for every half second of the whole film, so no scroll ever meets a hole;
+  /* first the opening seconds, then one sharp frame for every second of the whole film, so no scroll ever meets a hole (the page opens here), then for every half second;
      after that short pieces, always the nearest still missing ahead of the visitor. Several at once: hosts limit each connection */
   async stream() {
     const asked = new Set(), n = this.gops.length, keys = [], first = this.gopOf[Math.round(OPEN_SECONDS * FPS)];
-    for (let g = first + 1; g < n; g++) keys.push(g);
+    for (const odd of [0, 1]) for (let g = first + 1; g < n; g++) if (g % 2 === odd) keys.push(g);
     const next = () => {
       for (let g = 0; g <= first; g++) if (!asked.has(g)) return g;
       if (keys.length) return -2;
@@ -518,7 +520,7 @@ async function toVideo() {
 let pctTop = 0;
 function openPct() {
   if (!hd || !hd.size) return 0;
-  const need = mode.startsWith('video') ? hd.size : Math.max(hd.size * .4, hd.size - hd.rate() * TAIL);
+  const need = mode.startsWith('video') ? hd.size : Math.max(hd.base, hd.size - hd.rate() * TAIL);
   return pctTop = Math.max(pctTop, Math.min(99, hd.have / need * 100));
 }
 /* AV1 only where it decodes on the processor; elsewhere H.264 is the safer choice */
@@ -542,7 +544,7 @@ async function loadFilm() {
   hdLoaded = H.stream();
   hdLoaded.catch(e => { stat.err = 'film:' + e.message; });
   const left = () => (H.size - H.have) / H.rate(), since = () => (performance.now() - H.t0) / 1000;
-  while (H.ready(OPEN_SECONDS) < 1 || H.gops.some(G => !G.key) || (left() > TAIL && since() < LONGEST)) {
+  while (H.ready(OPEN_SECONDS) < 1 || H.gops.some((G, g) => g % 2 === 0 && !G.key) || (left() > TAIL && since() < LONGEST)) {
     if (stat.err.startsWith('film:')) break;
     await new Promise(r => setTimeout(r, 60));
   }
