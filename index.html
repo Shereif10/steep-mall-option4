@@ -136,6 +136,12 @@ footer img{width:150px;height:auto;display:block}
 footer p{margin:0;color:rgba(237,231,209,.7);font-size:14px}
 
 @media (max-width:600px){#ai{bottom:14px}}
+/* fixed layers keep one size while the address bar comes and goes */
+@media (pointer:coarse){
+  #stage,#night{bottom:auto;height:100lvh}
+  #over{bottom:auto;height:100svh}
+  #ai{bottom:calc(14px + 100lvh - 100svh)}
+}
 @media (max-width:820px){
   header nav{display:none}
   header .hot{padding:0 16px}
@@ -295,7 +301,9 @@ function measure() {
   pageLen = Math.max(1, document.documentElement.scrollHeight - vh);
 }
 measure();
-addEventListener('resize', measure);
+/* a phone's address bar sliding away changes only the height: measuring again then would make the film jump mid-scroll */
+let wide = innerWidth;
+addEventListener('resize', () => { if (matchMedia('(pointer: coarse)').matches && innerWidth === wide) { pageLen = Math.max(1, document.documentElement.scrollHeight - innerHeight); return; } wide = innerWidth; measure(); });
 addEventListener('load', measure);
 
 /* ---------- the film, decoded frame by frame onto a canvas ----------
@@ -305,11 +313,12 @@ addEventListener('load', measure);
 const portrait = innerWidth / innerHeight < .85;
 const stage = $('#stage'), filmEl = $('#film');
 stage.style.backgroundImage = `url(v/${portrait ? 'poster-m810' : 'poster-1920'}.webp)`;
-const KIND = portrait ? 'm' : 'd';
-const VER = 18;                          /* bump when the film files change, so no browser mixes an old file with a new index */
+const phone = innerWidth / innerHeight < .62;
+const KIND = phone ? 'p' : portrait ? 'm' : 'd';   /* phones get a tall cut at the height of their screen, small tablets a 3:4 one */
+const VER = 19;                          /* bump when the film files change, so no browser mixes an old file with a new index */
 const OPEN_SECONDS = 5;                   /* film needed before the page opens, at the least */
-const TAIL = 25;                         /* and what is left must be no more than this many seconds of downloading */
-const LONGEST = 15;                      /* on a very slow line, open after this many seconds anyway */
+const TAIL = phone ? 14 : 25;                        /* and what is left must be no more than this many seconds of downloading */
+const LONGEST = phone ? 20 : 15;                      /* on a very slow line, open after this many seconds anyway */
 const canvas = document.createElement('canvas');
 filmEl.appendChild(canvas);
 const ctx = canvas.getContext('2d', {alpha: false});
@@ -530,7 +539,7 @@ async function canAV1() {
 }
 async function loadFilm() {
   const av1 = await canAV1();
-  const H = new Film(KIND, portrait ? 40 : 48, av1);
+  const H = new Film(KIND, phone && !av1 ? 24 : portrait ? 40 : 48, av1);
   for (let tries = 0; ; tries++) {
     try { await H.index(); break; }
     catch (e) { if (tries > 3) { filmFailed = true; return; } await new Promise(r => setTimeout(r, 800)); }
@@ -640,7 +649,7 @@ function chapter(n, time) {
     const qo = RM ? (outP > .5 ? 1 : 0) : eio(clamp(outP * sp - i * WS));
     const y = (1 - qi) * 112 - qo * 112, r = (1 - qi) * 5 - qo * 3, bl = (1 - qi) * 10 + qo * 8;
     w.style.transform = `translate3d(0,${f2(y)}%,0) rotate(${f2(r)}deg)`;
-    w.style.filter = bl > .05 && !RM ? `blur(${f2(bl)}px)` : 'none';
+    w.style.filter = bl > .05 && !RM && !phone ? `blur(${f2(bl)}px)` : 'none';
   });
   /* body copy: word by word, after the headline */
   const np = n.pw.length, ps = 1 + PS * (np - 1);
