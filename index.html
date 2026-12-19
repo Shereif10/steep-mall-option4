@@ -98,7 +98,7 @@ header .hot{display:inline-flex;align-items:center;gap:10px;min-height:44px;padd
 header .hot:hover{background:var(--cream);color:var(--ink)}
 #bar{position:fixed;left:0;top:0;height:2px;width:100%;z-index:21;background:var(--rust);transform-origin:left;transform:scaleX(0)}
 
-/* preloader: the page opens once the light film and the first sharp seconds are in */
+/* preloader: the page opens once enough of the film is in */
 html.lock,html.lock body{overflow:hidden}
 #pre{position:fixed;inset:0;z-index:100;background:var(--deep);color:var(--cream);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(26px,4vh,44px);transition:opacity .9s cubic-bezier(.6,0,.2,1),visibility 0s .9s}
 #pre img{width:clamp(170px,17vw,250px);height:auto;display:block}
@@ -299,30 +299,32 @@ addEventListener('resize', measure);
 addEventListener('load', measure);
 
 /* ---------- the film, decoded frame by frame onto a canvas ----------
-   Two copies: the sharp one everybody sees, fetched in short pieces starting from wherever the visitor is,
-   and a very light one that loads whole before the page opens, only as a stand-in where the sharp film has not arrived yet.
-   Each comes as AV1 (about half the size) and as H.264 for browsers that cannot decode AV1 on the processor. */
+   Only the sharp film is ever shown. It is fetched in short pieces starting from wherever the visitor is; if a frame is not
+   ready yet, the closest sharp one stands in. It comes as AV1 (about half the size) and as H.264 for browsers that cannot
+   decode AV1 on the processor. */
 const portrait = innerWidth / innerHeight < .85;
 const stage = $('#stage'), filmEl = $('#film');
 stage.style.backgroundImage = `url(v/${portrait ? 'poster-m810' : 'poster-1920'}.webp)`;
 const KIND = portrait ? 'm' : 'd';
-const VER = 15;                          /* bump when the film files change, so no browser mixes an old file with a new index */
-const OPEN_SECONDS = 8;                   /* sharp film needed before the page opens */
+const VER = 16;                          /* bump when the film files change, so no browser mixes an old file with a new index */
+const OPEN_SECONDS = 8;                   /* film needed before the page opens, at the least */
+const TAIL = 8;                          /* and what is left must be no more than this many seconds of downloading */
+const LONGEST = 45;                      /* on a very slow line, open after this many seconds anyway */
 const canvas = document.createElement('canvas');
 filmEl.appendChild(canvas);
 const ctx = canvas.getContext('2d', {alpha: false});
 
 let mode = '', shown = false, filmFailed = false;
 let wantF = 0, dir = 1, vel = 0, velF = 0, velT = 0;   /* vel: film frames per second, smoothed */
-let hd = null, low = null, layers = [];
-const stat = {hd: 0, near: 0, low: 0, miss: 0, err: ''};
+let hd = null;
+const stat = {hd: 0, near: 0, far: 0, hold: 0, err: ''};
 
-/* one copy of the film: streams its bytes in order, decodes short groups (each starts on a key frame) around the frame on screen */
-class Layer {
+/* the film: streams its bytes in order, decodes short groups (each starts on a key frame) around the frame on screen */
+class Film {
   constructor(name, keep, av1) {
     this.name = name; this.file = `v/film-${name}${av1 ? '.av1' : ''}`; this.keep = keep; this.fails = 0; this.have = 0; this.size = 0; this.data = null; this.idx = null;
     this.gops = []; this.gopOf = []; this.cache = new Map(); this.held = new Map();
-    this.busy = false; this.dead = false; this.dec = null; this.ms = 0; this.n = 0; this.pending = [];
+    this.dead = false; this.slots = []; this.ms = 0; this.n = 0; this.t0 = performance.now();
   }
   async index() {
     const r = await fetch(`${this.file}.json?v=${VER}`);
@@ -379,40 +381,44 @@ class Layer {
     };
     await Promise.all([worker(), worker()]);
   }
+  rate() { return this.have / Math.max(.2, (performance.now() - this.t0) / 1000); }
   ready(sec) {                             /* share of the first seconds that has arrived */
     const k = this.gopOf[Math.min(FRAMES - 1, Math.round(sec * FPS))] + 1;
     return this.gops.slice(0, k).filter(G => G.in).length / k;
   }
-  start() {
-    this.dec = new VideoDecoder({
+  /* one decoder: it already spreads each frame over the processor's cores, a second one only competes with it */
+  start() { this.slots = [this.slot()]; }
+  slot() {
+    const S = {busy: false, pending: []};
+    S.dec = new VideoDecoder({
       output: f => {
         const fi = Math.round(f.timestamp * FPS / 1e6), g = this.gopOf[fi];
         const keep = p => { if (!this.dead && this.held.has(g) && !this.cache.has(fi)) this.cache.set(fi, p); else p.close(); };
         /* frames decoded on the processor can be kept as they are; frames from the video chip come from a small pool and must be copied out */
         if (f.format === 'I420') keep(f);
-        else this.pending.push(createImageBitmap(f).then(b => { f.close(); keep(b); }, () => f.close()));
+        else S.pending.push(createImageBitmap(f).then(b => { f.close(); keep(b); }, () => f.close()));
       },
-      error: e => this.fail(e)
+      error: e => { if (this.slots.includes(S)) this.fail(e); }
     });
-    this.dec.configure(this.cfg);
+    S.dec.configure(this.cfg);
+    return S;
   }
   fail(e) {
     if (this.dead) return;
     stat.err = this.name + ':' + (e && e.message || e);
     /* browsers take decoders back from pages left in the background: start again a few times before giving up */
     if (this.fails++ < 5) {
-      try { if (this.dec && this.dec.state !== 'closed') this.dec.close(); } catch (e) {}
-      for (const g of [...this.held.keys()]) this.drop(g);
-      this.pending = [];
-      try { this.start(); this.busy = false; return; } catch (e) {}
+      this.close();
+      try { this.start(); return; } catch (e) {}
     }
     this.stop();
-    layers = layers.filter(L => L !== this);
-    if (!layers.length) toVideo();          /* one copy failing leaves the other running */
+    toVideo();
   }
   stop() {
-    this.dead = true;
-    try { if (this.dec && this.dec.state !== 'closed') this.dec.close(); } catch (e) {}
+    this.dead = true; this.close();
+  }
+  close() {
+    for (const S of this.slots.splice(0)) try { if (S.dec.state !== 'closed') S.dec.close(); } catch (e) {}
     for (const g of [...this.held.keys()]) this.drop(g);
   }
   drop(g) {
@@ -430,26 +436,31 @@ class Layer {
     return out;
   }
   schedule() {
-    if (this.dead || this.busy || !this.dec) return;
+    if (this.dead || !this.slots.some(S => !S.busy)) return;
     const list = this.wanted();
-    for (const [g, s] of this.held) if (s === 'ready' && !list.includes(g)) this.drop(g);
-    const g = list.find(x => !this.held.has(x) && this.gops[x].in);
-    if (g !== undefined) this.decode(g);
+    for (const [g, s] of this.held) if (s !== 'busy' && !list.includes(g)) this.drop(g);
+    for (const S of this.slots) if (!S.busy) {
+      /* scrolling faster than whole groups can be decoded: take only the key frame of each, the rest follows when it slows down */
+      const skim = Math.abs(vel) > Math.max(40, .6 * this.gops[0].fis.length * 1000 / (this.n ? this.ms / this.n : 120));
+      const g = list.find(x => this.gops[x].in && (!this.held.has(x) || (!skim && this.held.get(x) === 'key')));
+      if (g === undefined) return;
+      this.decode(g, S, skim);
+    }
   }
-  async decode(g) {
-    const dec = this.dec, t0 = performance.now();
-    this.busy = true; this.held.set(g, 'busy');
+  async decode(g, S, skim) {
+    const dec = S.dec, t0 = performance.now();
+    S.busy = true; this.held.set(g, 'busy');
     try {
-      for (const c of this.gops[g].chunks)
+      for (const c of skim ? this.gops[g].chunks.slice(0, 1) : this.gops[g].chunks)
         dec.decode(new EncodedVideoChunk({type: c[3] ? 'key' : 'delta', timestamp: Math.round(c[2] * 1e6 / FPS), data: this.data.subarray(c[0], c[0] + c[1])}));
       await dec.flush();
-      await Promise.all(this.pending.splice(0));
-    } catch (e) { if (dec === this.dec) this.fail(e); return; }
-    if (dec !== this.dec) return;
+      await Promise.all(S.pending.splice(0));
+    } catch (e) { if (this.slots.includes(S)) this.fail(e); return; }
+    if (!this.slots.includes(S)) return;
     this.fails = 0;
-    this.ms += performance.now() - t0; this.n++;
-    if (this.held.has(g)) this.held.set(g, 'ready');
-    this.busy = false;
+    if (!skim) { this.ms += performance.now() - t0; this.n++; }
+    if (this.held.has(g)) this.held.set(g, skim ? 'key' : 'ready');
+    S.busy = false;
     this.schedule();
   }
   near(f, reach) {
@@ -459,24 +470,14 @@ class Layer {
   }
 }
 
-/* put frame f on screen, blended o of the way to f + 1. Best first: the sharp frame, a sharp one a few frames away (while moving, that reads better than a soft picture),
-   the light copy of the exact frame, then whatever is closest; otherwise the last picture stays up */
-let dKey = '', lastF = -1;
-function show(f, o) {
-  const H = hd && hd.cache, L = low && low.cache;
-  let A = H && H.get(f), B = null, from = 'hd', k = f;
-  if (A) B = o > 0 && H.get(f + 1);
-  else if (H && (k = hd.near(f, 6)) >= 0) { A = H.get(k); from = 'near'; }
-  else if (L && (A = L.get(f))) { k = f; B = o > 0 && L.get(f + 1); from = 'low'; }
-  else if (L && (k = low.near(f, 12)) >= 0) { A = L.get(k); from = 'low'; }
-  if (f !== lastF) { lastF = f; stat[A ? from : 'miss']++; }
-  if (!A) return dKey !== '';
-  const key = `${from === 'low' ? 'l' : 'h'}${k}:${B ? o : 0}`;
-  if (key === dKey) return true;
-  dKey = key;
-  ctx.globalAlpha = 1; ctx.drawImage(A, 0, 0, canvas.width, canvas.height);
-  if (B) { ctx.globalAlpha = o; ctx.drawImage(B, 0, 0, canvas.width, canvas.height); }
-  return true;
+/* put frame f on screen, or the closest sharp one; if nothing closer than the picture already up is ready, that one stays */
+let drawn = -1, lastF = -1;
+function show(f) {
+  const k = hd.cache.has(f) ? f : hd.near(f, 1e9);
+  const ok = k >= 0 && (drawn < 0 || Math.abs(k - f) <= Math.abs(drawn - f));
+  if (f !== lastF) { lastF = f; const d = Math.abs((ok ? k : drawn) - f); stat[!ok && d ? 'hold' : d === 0 ? 'hd' : d <= 3 ? 'near' : 'far']++; }
+  if (ok && k !== drawn) { ctx.drawImage(hd.cache.get(k), 0, 0, canvas.width, canvas.height); drawn = k; }
+  return drawn >= 0;
 }
 
 /* fallback for browsers without WebCodecs: the sharp file in a video element, seeking frame to frame */
@@ -503,10 +504,12 @@ async function toVideo() {
   v.load();
 }
 
-/* how much of what the page needs before opening has arrived */
+/* the page opens once the rest will arrive faster than anyone can scroll to it */
+let pctTop = 0;
 function openPct() {
-  if (!hd || !low || !hd.size || !low.size) return 0;
-  return (mode.startsWith('video') ? hd.have / hd.size : low.have / low.size * .35 + hd.ready(OPEN_SECONDS) * .65) * 100;
+  if (!hd || !hd.size) return 0;
+  const need = mode.startsWith('video') ? hd.size : Math.max(hd.size * OPEN_SECONDS / DUR, hd.size - hd.rate() * TAIL);
+  return pctTop = Math.max(pctTop, Math.min(99, hd.have / need * 100));
 }
 /* AV1 only where it decodes on the processor; elsewhere H.264 is the safer choice */
 async function canAV1() {
@@ -515,30 +518,31 @@ async function canAV1() {
 }
 async function loadFilm() {
   const av1 = await canAV1();
-  const H = new Layer(KIND, portrait ? 40 : 48, av1), S = new Layer(KIND + 'low', 72, av1);
+  const H = new Film(KIND, portrait ? 40 : 48, av1);
   for (let tries = 0; ; tries++) {
-    try { await Promise.all([H.idx || H.index(), S.idx || S.index()]); break; }
+    try { await H.index(); break; }
     catch (e) { if (tries > 3) { filmFailed = true; return; } await new Promise(r => setTimeout(r, 800)); }
   }
-  hd = H; low = S;
+  hd = H; H.t0 = performance.now();
   canvas.width = H.idx.w; canvas.height = H.idx.h;
   let ok = false;
   try { ok = 'VideoDecoder' in window && 'createImageBitmap' in window && (await VideoDecoder.isConfigSupported(H.cfg)).supported; } catch (e) {}
   if (!ok) { hdLoaded = H.whole(); return toVideo(); }
   wantF = Math.round(clamp(scrollY / filmLen) * (FRAMES - 1));
-  const light = S.whole().catch(e => { stat.err = 'low:' + e.message; });
   hdLoaded = H.stream();
-  hdLoaded.catch(e => { stat.err = 'hd:' + e.message; });     /* the light copy carries on alone */
-  layers = [H, S]; mode = 'wc';
-  for (const L of [...layers]) try { L.start(); } catch (e) { L.fail(e); }
-  await light;
-  const t0 = performance.now();
-  while (mode === 'wc' && H.ready(OPEN_SECONDS) < 1 && performance.now() - t0 < 15000) await new Promise(r => setTimeout(r, 60));
+  hdLoaded.catch(e => { stat.err = 'film:' + e.message; });
+  const left = () => (H.size - H.have) / H.rate(), since = () => (performance.now() - H.t0) / 1000;
+  while (H.ready(OPEN_SECONDS) < 1 || (left() > TAIL && since() < LONGEST)) {
+    if (stat.err.startsWith('film:')) break;
+    await new Promise(r => setTimeout(r, 60));
+  }
+  mode = 'wc';
+  try { H.start(); } catch (e) { H.fail(e); }
 }
 
-if (/[?&]dbg/.test(location.search)) setInterval(() => { document.title = `${mode} hd:${hd ? hd.cache.size : 0} f:${wantF} exact:${stat.hd} near:${stat.near} low:${stat.low} miss:${stat.miss} dec:${hd && hd.n ? Math.round(hd.ms / hd.n) : 0}ms ${stat.err}`; }, 400);
+if (/[?&]dbg/.test(location.search)) setInterval(() => { document.title = `${mode} hd:${hd ? hd.cache.size : 0} f:${wantF} exact:${stat.hd} near:${stat.near} far:${stat.far} hold:${stat.hold} dec:${hd && hd.n ? Math.round(hd.ms / hd.n) : 0}ms ${stat.err}`; }, 400);
 
-/* ---------- preloader: the light film, the first sharp seconds, the fonts and the poster, then the page opens ---------- */
+/* ---------- preloader: enough of the film, the fonts and the poster, then the page opens ---------- */
 const pre = $('#pre'), pNum = $('#pnum'), pBar = $('#pbar');
 const root = document.documentElement;
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
@@ -584,10 +588,9 @@ function film(time) {
   const now = performance.now(), dtv = (now - velT) / 1000;
   if (dtv > .05) { vel += ((F - velF) / dtv - vel) * .5; velF = F; velT = now; }
   if (mode === 'wc') {
-    for (const L of layers) L.schedule();
-    /* the blend is short and only while moving; at rest the time sits on a whole frame, so one sharp frame shows */
-    const bq = clamp((fr - .35) / .3), bo = RM ? (fr > .5 ? 1 : 0) : +f3(bq * bq * (3 - 2 * bq));
-    if (show(bo >= 1 ? a + 1 : a, bo >= 1 ? 0 : bo) && !shown) { shown = true; filmEl.classList.add('on'); }
+    hd.schedule();
+    /* one whole frame at a time: mixing two frames leaves a ghost on moving edges */
+    if (show(Math.round(F)) && !shown) { shown = true; filmEl.classList.add('on'); }
   } else if (mode === 'video') {
     vWant = Math.min(FRAMES - 1, Math.round(F)); vKick();
   }
@@ -681,6 +684,7 @@ for (const c of CH) {
     for (let i = 0; i < m; i++) REST.push([t0 + i * gap + .95, i < m - 1 ? t0 + (i + 1) * gap : c.b - OUT]);
     continue;
   }
+  if (c.id === 'facade') { REST.push([c.a + IN, 14.75], [15.05, c.b - OUT]); continue; }   /* the film dissolves between two shots here: never stop on the double image */
   REST.push([c.a + IN, c.b > 900 ? 1e9 : c.b - OUT]);
 }
 const timeToY = s => s / DUR * filmLen;
