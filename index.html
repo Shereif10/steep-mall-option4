@@ -315,7 +315,7 @@ const stage = $('#stage'), filmEl = $('#film');
 stage.style.backgroundImage = `url(v/${portrait ? 'poster-m810' : 'poster-1920'}.webp)`;
 const phone = innerWidth / innerHeight < .62;
 const KIND = phone ? 'p' : portrait ? 'm' : 'd';   /* phones get a tall cut at the height of their screen, small tablets a 3:4 one */
-const VER = 19;                          /* bump when the film files change, so no browser mixes an old file with a new index */
+const VER = 20;                          /* bump when the film files change, so no browser mixes an old file with a new index */
 const OPEN_SECONDS = 5;                   /* film needed before the page opens, at the least */
 const TAIL = phone ? 14 : 25;                        /* and what is left must be no more than this many seconds of downloading */
 const LONGEST = phone ? 20 : 15;                      /* on a very slow line, open after this many seconds anyway */
@@ -333,8 +333,10 @@ class Film {
   constructor(name, keep, av1) {
     this.name = name; this.file = `v/film-${name}${av1 ? '.av1' : ''}`; this.keep = keep; this.fails = 0; this.have = 0; this.size = 0; this.data = null; this.idx = null;
     this.gops = []; this.gopOf = []; this.cache = new Map(); this.held = new Map();
-    this.dead = false; this.slots = []; this.ms = 0; this.n = 0; this.t0 = performance.now();
+    this.dead = false; this.slots = []; this.took = []; this.t0 = performance.now();
   }
+  /* what one group costs to decode: the best of the last few, so a slow moment (the start, a busy phone) is soon forgotten */
+  cost(unknown) { return this.took.length ? Math.min(...this.took) : unknown; }
   async index() {
     const r = await fetch(`${this.file}.json?v=${VER}`);
     if (!r.ok) throw new Error('index ' + r.status);
@@ -344,7 +346,7 @@ class Film {
       const G = this.gops[this.gops.length - 1];
       G.chunks.push(c); G.fis.push(c[2]); G.from = Math.min(G.from, c[0]); G.end = Math.max(G.end, c[0] + c[1]); this.gopOf[c[2]] = this.gops.length - 1;
     }
-    this.size = I.bytes;
+    this.size = I.bytes; this.halves = I.f.some(c => c[4]);
     const open = this.gopOf[Math.round(OPEN_SECONDS * FPS)];
     this.base = this.gops.reduce((n, G, g) => n + (g <= open ? G.end - G.from : g % 2 ? 0 : G.chunks[0][1]), 0);
     this.data = new Uint8Array(this.size);
@@ -447,7 +449,7 @@ class Film {
   }
   /* which groups matter, most urgent first: on screen, then ahead in the scroll direction, with one behind */
   wanted() {
-    const lat = (this.n ? this.ms / this.n : 60) / 1000, lead = Math.min(Math.abs(vel) * lat, 40);
+    const lat = this.cost(60) / 1000, lead = Math.min(Math.abs(vel) * lat, 40);
     const here = this.gopOf[wantF], g = this.gopOf[clamp(Math.round(wantF + dir * lead), 0, FRAMES - 1)];
     const max = Math.max(3, Math.round(this.keep / this.gops[0].fis.length)), out = [];
     const add = x => { if (out.length < max && x >= 0 && x < this.gops.length && !out.includes(x)) out.push(x); };
@@ -460,27 +462,43 @@ class Film {
     const list = this.wanted();
     for (const [g, s] of this.held) if (s !== 'busy' && !list.includes(g)) this.drop(g);
     for (const S of this.slots) if (!S.busy) {
-      /* scrolling faster than whole groups can be decoded: take only the key frame of each, the rest follows when it slows down */
-      const skim = Math.abs(vel) > Math.max(40, .6 * this.gops[0].fis.length * 1000 / (this.n ? this.ms / this.n : 120));
-      const part = x => skim || !this.gops[x].in;            /* also where only the key frame has arrived so far */
-      const g = list.find(x => this.gops[x].key && (!this.held.has(x) || (!part(x) && this.held.get(x) === 'key')));
+      /* scrolling faster than whole groups can be decoded: take every second frame, faster still only the key frames; the rest follows when it slows down */
+      const v = Math.abs(vel), can = Math.max(40, .6 * this.gops[0].fis.length * 1000 / this.cost(120));
+      const pace = v <= can ? ALL : this.halves && v <= can / HALF_WORK ? HALF : KEY;
+      const level = x => this.gops[x].in ? pace : KEY;       /* also where only the key frame has arrived so far */
+      const g = list.find(x => this.gops[x].key && (!this.held.has(x) || level(x) > this.held.get(x)));
       if (g === undefined) return;
-      this.decode(g, S, part(g));
+      this.decode(g, S, level(g));
     }
   }
-  async decode(g, S, skim) {
+  /* the film marks the pictures no other frame is built on (c[4]: their bytes, at the end of the chunk). At half pace those are left out;
+     what precedes them in the chunk is still needed, and travels with the next frame */
+  pieces(g, level) {
+    const C = this.gops[g].chunks, cut = (c, off = 0) => this.data.subarray(c[0], c[0] + c[1] - off), out = [];
+    if (level === KEY) return [[C[0], cut(C[0])]];
+    let lead = null;
+    for (const c of C) {
+      if (level === HALF && c[4]) { if (c[4] < c[1]) lead = cut(c, c[4]); continue; }
+      let d = cut(c);
+      if (lead) { const j = new Uint8Array(lead.length + d.length); j.set(lead); j.set(d, lead.length); d = j; lead = null; }
+      out.push([c, d]);
+    }
+    return out;
+  }
+  async decode(g, S, level) {
     const dec = S.dec, t0 = performance.now();
     S.busy = true; this.held.set(g, 'busy');
     try {
-      for (const c of skim ? this.gops[g].chunks.slice(0, 1) : this.gops[g].chunks)
-        dec.decode(new EncodedVideoChunk({type: c[3] ? 'key' : 'delta', timestamp: Math.round(c[2] * 1e6 / FPS), data: this.data.subarray(c[0], c[0] + c[1])}));
+      for (const [c, data] of this.pieces(g, level))
+        dec.decode(new EncodedVideoChunk({type: c[3] ? 'key' : 'delta', timestamp: Math.round(c[2] * 1e6 / FPS), data}));
       await dec.flush();
       await Promise.all(S.pending.splice(0));
     } catch (e) { if (this.slots.includes(S)) this.fail(e); return; }
     if (!this.slots.includes(S)) return;
     this.fails = 0;
-    if (!skim) { this.ms += performance.now() - t0; this.n++; }
-    if (this.held.has(g)) this.held.set(g, skim ? 'key' : 'ready');
+    if (level > KEY) this.took = [...this.took.slice(-3), (performance.now() - t0) / (level === HALF ? HALF_WORK : 1)];
+    else if (this.gops[g].in) this.took = this.took.map(x => x * .93);   /* nothing is measured while skimming: lean back toward whole groups, or it would never leave */
+    if (this.held.has(g)) this.held.set(g, level);
     S.busy = false;
     this.schedule();
   }
@@ -490,6 +508,9 @@ class Film {
     return k;
   }
 }
+
+/* how much of a group to decode: its key frame, every second frame, or all of it */
+const KEY = 1, HALF = 2, ALL = 3, HALF_WORK = .65;
 
 /* put frame f on screen, or the closest sharp one; if nothing closer than the picture already up is ready, that one stays */
 let drawn = -1, lastF = -1;
@@ -561,7 +582,7 @@ async function loadFilm() {
   try { H.start(); } catch (e) { H.fail(e); }
 }
 
-if (/[?&]dbg/.test(location.search)) setInterval(() => { document.title = `${mode} hd:${hd ? hd.cache.size : 0} f:${wantF} exact:${stat.hd} near:${stat.near} far:${stat.far} hold:${stat.hold} dec:${hd && hd.n ? Math.round(hd.ms / hd.n) : 0}ms ${stat.err}`; }, 400);
+if (/[?&]dbg/.test(location.search)) setInterval(() => { document.title = `${mode} hd:${hd ? hd.cache.size : 0} f:${wantF} exact:${stat.hd} near:${stat.near} far:${stat.far} hold:${stat.hold} dec:${hd ? Math.round(hd.cost(0)) : 0}ms ${stat.err}`; }, 400);
 
 /* ---------- preloader: enough of the film, the fonts and the poster, then the page opens ---------- */
 const pre = $('#pre'), pNum = $('#pnum'), pBar = $('#pbar');
