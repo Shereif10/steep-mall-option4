@@ -26,7 +26,7 @@ a{color:inherit}
 #film.on{opacity:1}
 #film video,#film canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
 #stage::after{content:"";position:absolute;inset:0;background:radial-gradient(120% 90% at 50% 45%,transparent 55%,rgba(10,7,5,.38));pointer-events:none}
-#night{position:fixed;inset:0;z-index:1;background:var(--deep);opacity:0;pointer-events:none}
+#night{position:fixed;inset:0;z-index:1;background:linear-gradient(90deg,rgba(14,10,8,.86),rgba(14,10,8,.74) 55%,rgba(14,10,8,.84));opacity:0;pointer-events:none}
 
 /* text over the film */
 #over{position:fixed;inset:0;z-index:2;pointer-events:none}
@@ -131,7 +131,7 @@ form button{justify-self:start;min-height:56px;padding:0 34px;border-radius:60px
 form button:hover{background:transparent;color:var(--cream)}
 form button:active{transform:scale(.97)}
 #sent{margin:0;min-height:1.5em;color:rgba(237,231,209,.9)}
-footer{position:relative;z-index:3;padding:46px var(--pad) 40px;border-top:1px solid rgba(237,231,209,.3);background:var(--deep);display:flex;flex-wrap:wrap;gap:24px 60px;align-items:center;justify-content:space-between}
+footer{position:relative;z-index:3;padding:46px var(--pad) 40px;border-top:1px solid rgba(237,231,209,.3);background:rgba(14,10,8,.55);display:flex;flex-wrap:wrap;gap:24px 60px;align-items:center;justify-content:space-between}
 footer img{width:150px;height:auto;display:block}
 footer p{margin:0;color:rgba(237,231,209,.7);font-size:14px}
 
@@ -306,10 +306,10 @@ const portrait = innerWidth / innerHeight < .85;
 const stage = $('#stage'), filmEl = $('#film');
 stage.style.backgroundImage = `url(v/${portrait ? 'poster-m810' : 'poster-1920'}.webp)`;
 const KIND = portrait ? 'm' : 'd';
-const VER = 16;                          /* bump when the film files change, so no browser mixes an old file with a new index */
+const VER = 17;                          /* bump when the film files change, so no browser mixes an old file with a new index */
 const OPEN_SECONDS = 8;                   /* film needed before the page opens, at the least */
 const TAIL = 8;                          /* and what is left must be no more than this many seconds of downloading */
-const LONGEST = 45;                      /* on a very slow line, open after this many seconds anyway */
+const LONGEST = 25;                      /* on a very slow line, open after this many seconds anyway */
 const canvas = document.createElement('canvas');
 filmEl.appendChild(canvas);
 const ctx = canvas.getContext('2d', {alpha: false});
@@ -331,7 +331,7 @@ class Film {
     if (!r.ok) throw new Error('index ' + r.status);
     const I = this.idx = await r.json();
     for (const c of I.f) {
-      if (c[3]) this.gops.push({chunks: [], fis: [], from: c[0], end: 0, in: false});
+      if (c[3]) this.gops.push({chunks: [], fis: [], from: c[0], end: 0, in: false, key: false});
       const G = this.gops[this.gops.length - 1];
       G.chunks.push(c); G.fis.push(c[2]); G.from = Math.min(G.from, c[0]); G.end = Math.max(G.end, c[0] + c[1]); this.gopOf[c[2]] = this.gops.length - 1;
     }
@@ -354,7 +354,7 @@ class Film {
           this.data.set(v, at); at += v.length; n += v.length; this.have += v.length;
         }
         if (at < stop) { this.have -= n; throw new Error('film cut short'); }
-        if (r.status !== 206) for (const G of this.gops) G.in = true;
+        if (r.status !== 206) for (const G of this.gops) G.in = G.key = true;
         return;
       } catch (e) {
         if (tries >= 6) throw e;
@@ -362,24 +362,33 @@ class Film {
       }
     }
   }
-  async whole() { await this.bytes(0, this.size); for (const G of this.gops) G.in = true; }
-  /* short pieces, always the nearest one still missing ahead of the visitor, then back to fill what was skipped */
+  async whole() { await this.bytes(0, this.size); for (const G of this.gops) G.in = G.key = true; }
+  /* first the opening seconds, then one sharp frame for every half second of the whole film, so no scroll ever meets a hole;
+     after that short pieces, always the nearest still missing ahead of the visitor. Several at once: hosts limit each connection */
   async stream() {
-    const asked = new Set(), UNIT = 3;
+    const asked = new Set(), n = this.gops.length, keys = [], first = this.gopOf[Math.round(OPEN_SECONDS * FPS)];
+    for (let g = first + 1; g < n; g++) keys.push(g);
     const next = () => {
-      const here = this.gopOf[wantF], n = this.gops.length;
+      for (let g = 0; g <= first; g++) if (!asked.has(g)) return g;
+      if (keys.length) return -2;
+      const here = this.gopOf[wantF];
       for (let k = -1; k < n; k++) { const g = (here + k + n) % n; if (!asked.has(g) && !this.gops[g].in) return g; }
       return -1;
     };
     const worker = async () => {
-      for (let g; (g = next()) >= 0;) {
-        const run = [];
-        for (let x = g; x < this.gops.length && run.length < UNIT && !asked.has(x) && !this.gops[x].in; x++) { asked.add(x); run.push(this.gops[x]); }
-        await this.bytes(run[0].from, run[run.length - 1].end);
-        for (const G of run) G.in = true;
+      for (let g; (g = next()) !== -1;) {
+        if (g === -2) {
+          const G = this.gops[keys.shift()], k = G.chunks[0];
+          if (!G.key) { await this.bytes(k[0], k[0] + k[1]); G.key = true; }
+          continue;
+        }
+        asked.add(g);
+        const G = this.gops[g], k = G.chunks[0];
+        await this.bytes(G.key ? k[0] + k[1] : G.from, G.end);
+        G.in = G.key = true;
       }
     };
-    await Promise.all([worker(), worker()]);
+    await Promise.all(Array.from({length: 6}, worker));
   }
   rate() { return this.have / Math.max(.2, (performance.now() - this.t0) / 1000); }
   ready(sec) {                             /* share of the first seconds that has arrived */
@@ -442,9 +451,10 @@ class Film {
     for (const S of this.slots) if (!S.busy) {
       /* scrolling faster than whole groups can be decoded: take only the key frame of each, the rest follows when it slows down */
       const skim = Math.abs(vel) > Math.max(40, .6 * this.gops[0].fis.length * 1000 / (this.n ? this.ms / this.n : 120));
-      const g = list.find(x => this.gops[x].in && (!this.held.has(x) || (!skim && this.held.get(x) === 'key')));
+      const part = x => skim || !this.gops[x].in;            /* also where only the key frame has arrived so far */
+      const g = list.find(x => this.gops[x].key && (!this.held.has(x) || (!part(x) && this.held.get(x) === 'key')));
       if (g === undefined) return;
-      this.decode(g, S, skim);
+      this.decode(g, S, part(g));
     }
   }
   async decode(g, S, skim) {
@@ -508,7 +518,7 @@ async function toVideo() {
 let pctTop = 0;
 function openPct() {
   if (!hd || !hd.size) return 0;
-  const need = mode.startsWith('video') ? hd.size : Math.max(hd.size * OPEN_SECONDS / DUR, hd.size - hd.rate() * TAIL);
+  const need = mode.startsWith('video') ? hd.size : Math.max(hd.size * .4, hd.size - hd.rate() * TAIL);
   return pctTop = Math.max(pctTop, Math.min(99, hd.have / need * 100));
 }
 /* AV1 only where it decodes on the processor; elsewhere H.264 is the safer choice */
@@ -532,7 +542,7 @@ async function loadFilm() {
   hdLoaded = H.stream();
   hdLoaded.catch(e => { stat.err = 'film:' + e.message; });
   const left = () => (H.size - H.have) / H.rate(), since = () => (performance.now() - H.t0) / 1000;
-  while (H.ready(OPEN_SECONDS) < 1 || (left() > TAIL && since() < LONGEST)) {
+  while (H.ready(OPEN_SECONDS) < 1 || H.gops.some(G => !G.key) || (left() > TAIL && since() < LONGEST)) {
     if (stat.err.startsWith('film:')) break;
     await new Promise(r => setTimeout(r, 60));
   }
@@ -579,6 +589,17 @@ let t = 0, target = 0, last = performance.now(), intro = RM ? 1 : 0, introStart 
 const targetFromScroll = () => clamp(scrollY / filmLen) * DUR;
 t = target = targetFromScroll();
 let lastY = scrollY, stillSince = 0, wroteT = -1, wroteY = -1, wroteI = -1, wroteL = -1;
+/* the contact section arrives over the last shot: the city dims, then the words and the form follow one after the other */
+const arriving = [...document.querySelectorAll('.ct>div>*, .ct form>*')];
+function contact(y) {
+  const p = (y - filmLen) / vh;                                   /* screens scrolled past the film */
+  night.style.opacity = f3(eio(clamp(p / .8)));
+  arriving.forEach((el, i) => {
+    const q = eo(clamp((p - .45 - i * .05) / .3));
+    el.style.opacity = f3(q);
+    el.style.transform = RM || q === 1 ? 'none' : `translate3d(0,${f2((1 - q) * 46)}px,0)`;
+  });
+}
 const bar = $('#bar'), night = $('#night'), over = $('#over');
 
 function film(time) {
@@ -666,7 +687,7 @@ function tick(now) {
   wroteT = t; wroteY = y; wroteI = intro; wroteL = pageLen;
   for (const n of nodes) chapter(n, t);
   const cf = clamp((y - filmLen) / (vh * .85));
-  night.style.opacity = f3(cf * .97);
+  contact(y);
   over.style.opacity = f3(1 - clamp(cf * 1.6));
   bar.style.transform = `scaleX(${clamp(y / pageLen).toFixed(4)})`;
   requestAnimationFrame(tick);
