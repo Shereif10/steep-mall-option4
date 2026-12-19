@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Steep phone test</title>
+<style>
+body{margin:0;background:#16110e;color:#EDE7D1;font:16px/1.5 system-ui,sans-serif;padding:18px}
+h1{font-size:22px;margin:0 0 8px}p{margin:0 0 14px}
+button{font:600 18px system-ui;padding:14px 26px;border:0;border-radius:40px;background:#EDE7D1;color:#2B2522}
+canvas{display:block;width:120px;margin:14px 0;border-radius:8px}
+pre{direction:ltr;text-align:left;font:10px/1.4 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+</style>
+</head>
+<body>
+<h1>قياس الفيديو على الموبايل</h1>
+<p id="msg">اضغط ابدأ وسيب الصفحة مفتوحة حوالي دقيقة. لما تخلص، خد سكرين شوت وابعتها.</p>
+<button id="go">ابدأ</button>
+<canvas id="c" width="1080" height="1920"></canvas>
+<pre id="out"></pre>
+<script>
+const $ = s => document.querySelector(s), out = $('#out'), say = t => { out.textContent += t + '\n'; };
+const sleep = ms => new Promise(r => setTimeout(r, ms)), frame = () => new Promise(requestAnimationFrame);
+const q = (a, p) => { a = [...a].sort((x, y) => x - y); return a.length ? a[Math.min(a.length - 1, Math.floor(a.length * p))].toFixed(0) : '-'; };
+const limit = (p, ms) => Promise.race([p, sleep(ms).then(() => { throw new Error('stuck'); })]);
+
+function groupsOf(I) { const G = []; for (const c of I.f) { if (c[3]) G.push([]); G[G.length - 1].push(c); } return G; }
+function decoder(I, hw, onFrame) {
+  const st = {err: ''};
+  const d = new VideoDecoder({output: onFrame, error: e => { st.err = e.message; }});
+  d.configure({codec: I.codec, ...(I.desc && {description: Uint8Array.from(atob(I.desc), c => c.charCodeAt(0))}), codedWidth: I.w, codedHeight: I.h, hardwareAcceleration: hw});
+  return {d, st};
+}
+const chunk = (c, data) => new EncodedVideoChunk({type: c[3] ? 'key' : 'delta', timestamp: Math.round(c[2] * 1e6 / 24), data: data.subarray(c[0], c[0] + c[1])});
+
+/* time to decode one group of 12 frames, with and without copying each frame out */
+async function speed(I, data, hw, copy) {
+  const G = groupsOf(I); let pend = [], fmt = '';
+  const {d, st} = decoder(I, hw, f => { fmt = f.format || 'opaque'; if (copy) pend.push(createImageBitmap(f).then(b => { f.close(); b.close(); })); else f.close(); });
+  const ts = [];
+  try {
+    for (const g of G) { const t = performance.now(); for (const c of g) d.decode(chunk(c, data)); await limit(d.flush(), 5000); await limit(Promise.all(pend), 5000); pend = []; ts.push(performance.now() - t); }
+  } catch (e) { st.err = st.err || e.message; }
+  try { d.close(); } catch (e) {}
+  return {ms: q(ts.slice(1), .5), fmt, err: st.err};
+}
+/* the page's own way of working: decode ahead, draw the frame that is due, at 36 film frames a second */
+async function live(I, data, hw, raw) {
+  const G = groupsOf(I), N = I.f.length, cache = new Map(), pend = [], cv = $('#c'), ctx = cv.getContext('2d', {alpha: false});
+  cv.width = I.w; cv.height = I.h;
+  const {d, st} = decoder(I, hw, f => {
+    const k = Math.round(f.timestamp * 24 / 1e6);
+    if (raw) cache.set(k, f); else pend.push(createImageBitmap(f).then(b => { f.close(); cache.set(k, b); }));
+  });
+  let busy = false, stop = false; const held = new Set();
+  const gaps = [], draws = []; let want = 0, hit = 0, all = 0, shown = -1, last = 0, t0 = performance.now();
+  const feed = async () => {
+    if (busy || stop) return;
+    const g = Math.floor(want / 12), list = [g, g + 1, g + 2].map(x => x % G.length);
+    for (const x of [...held]) if (!list.includes(x)) { held.delete(x); for (const c of G[x]) { const b = cache.get(c[2]); if (b) { b.close(); cache.delete(c[2]); } } }
+    const x = list.find(x => !held.has(x)); if (x === undefined) return;
+    busy = true; held.add(x);
+    try { for (const c of G[x]) d.decode(chunk(c, data)); await d.flush(); await Promise.all(pend.splice(0)); } catch (e) { st.err = st.err || e.message; stop = true; }
+    busy = false; feed();
+  };
+  while (performance.now() - t0 < 3500 && !st.err) {
+    const now = await frame(); if (last) gaps.push(now - last); last = now;
+    want = Math.floor((performance.now() - t0) / 1000 * 36) % N; feed();
+    if (want !== shown) { shown = want; all++; const b = cache.get(want); if (b) { hit++; const t = performance.now(); ctx.drawImage(b, 0, 0); draws.push(performance.now() - t); } }
+  }
+  stop = true; await sleep(250);
+  for (const b of cache.values()) b.close();
+  try { d.close(); } catch (e) {}
+  return `on time ${all ? Math.round(hit / all * 100) : 0}%  gap p50/p95/max ${q(gaps, .5)}/${q(gaps, .95)}/${q(gaps, 1)}  draw ${q(draws, .95)}ms ${st.err}`;
+}
+$('#go').onclick = async () => {
+  $('#go').remove(); $('#msg').textContent = 'بيقيس... سيب الصفحة مفتوحة.';
+  say(`${innerWidth}x${innerHeight} @${devicePixelRatio} cores ${navigator.hardwareConcurrency} mem ${navigator.deviceMemory || '?'}`);
+  say((navigator.userAgent.match(/(Chrome|SamsungBrowser|Version|Firefox)\/[\d]+/g) || []).join(' ') + (/iPhone|iPad/.test(navigator.userAgent) ? ' iOS' : ''));
+  if (!('VideoDecoder' in window)) { say('no WebCodecs'); $('#msg').textContent = 'خلص. خد سكرين شوت وابعتها.'; return; }
+  let all; try { all = await (await fetch('index.json')).json(); } catch (e) { say('load failed ' + e.message); return; }
+  for (const name of ['now', 'av1', 'h264', 'hevc']) {
+    const I = all[name]; let data;
+    const t = performance.now();
+    try { data = new Uint8Array(await (await fetch(name + '.mp4')).arrayBuffer()); } catch (e) { say(name + ' load failed'); continue; }
+    say(`\n[${name}] ${I.w}x${I.h}  net ${Math.round(data.length / (performance.now() - t))}KB/s`);
+    for (const hw of ['prefer-hardware', 'prefer-software']) {
+      let ok = false; try { ok = (await VideoDecoder.isConfigSupported({codec: I.codec, codedWidth: I.w, codedHeight: I.h, hardwareAcceleration: hw})).supported; } catch (e) {}
+      const tag = hw === 'prefer-hardware' ? 'HW' : 'SW';
+      if (!ok) { say(` ${tag} no`); continue; }
+      const a = await speed(I, data, hw, false), b = await speed(I, data, hw, true);
+      say(` ${tag} ${a.fmt} decode ${a.ms}ms copy ${b.ms}ms ${a.err || b.err}`);
+      if (a.err) continue;
+      say(`  copy: ${await live(I, data, hw, false)}`);
+      if (a.fmt === 'I420') say(`  raw:  ${await live(I, data, hw, true)}`);
+    }
+  }
+  say('\nDONE'); $('#c').remove(); scrollTo(0, 0); $('#msg').textContent = 'خلص. خد سكرين شوت للأرقام كلها وابعتها.';
+};
+</script>
+</body>
+</html>
